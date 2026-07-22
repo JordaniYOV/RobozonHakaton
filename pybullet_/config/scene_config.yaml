@@ -8,19 +8,19 @@ workzone:
   length: 10.0   # по Y
 
 main_conveyor:
-  length: 5.0
+  length: 2.1
   width: 0.5
   height: 0.6          # высота ленты над полом
   belt_thickness: 0.02
   wall_height: 0.08
   wall_thickness: 0.01
   # Расположение центра ленты в рабочей зоне
-  center: [0.0, 0.0]
+  center: [0.0, -1.5]
 
 # Вторая (доупаковочная) лента — включайте когда будете собирать эту ветку.
 # enabled: false пока не используется в основном пайплайне.
 repack_conveyor:
-  enabled: false
+  enabled: true
   length: 2.0
   width: 0.5
   height: 0.6
@@ -55,7 +55,57 @@ sorting_time_s: 0.7        # время на определение + сорти
 # eye/target в локальных координатах относительно центра соответствующей ленты
 # по Y (0 = центр ленты по длине), абсолютные X/Z.
 # ----------------------------------------------------------------------------
-camera_sets:
+detection_gate:
+  enabled: true
+  attached_to: main_conveyor
+  y_position: -1.0        # где вдоль ленты стоит рамка (относительно центра ленты)
+ 
+  frame:
+    post_height: 0.9        # высота стоек от поверхности ленты, м
+    post_thickness: 0.03
+    crossbar_thickness: 0.03
+    top_camera:
+      eye_offset: [0.0, 0.0, 0.55]     # над лентой, по центру
+      target_offset: [0.0, 0.0, 0.05]
+      img_size: 320
+      fov: 55
+      near_plane: 0.02
+      far_plane: 2.0
+      jitter_pos_m: 0.005
+    side_camera:
+      eye_offset: [0.4, 0.0, 0.20]      # сбоку от ленты, чуть выше поверхности
+      target_offset: [0.0, 0.0, 0.10]
+      img_size: 320
+      fov: 55
+      near_plane: 0.02
+      far_plane: 2.0
+      jitter_pos_m: 0.005
+ 
+  wall:
+    distance_from_frame: 0.7   # м, расстояние вдоль ленты от рамки до стенки
+    height: 0.5
+    thickness: 0.03
+    gap_width: 0.6              # ширина проёма для прохода товара (>= ширины ленты)
+    front_camera:
+      eye_offset: [0.0, -0.10, 0.20]    # чуть перед стенкой, смотрит навстречу движению
+      target_offset: [0.0, 0.30, 0.10]
+      img_size: 320
+      fov: 55
+      near_plane: 0.02
+      far_plane: 2.0
+      jitter_pos_m: 0.005
+ 
+  branches:
+    - name: branch_a
+      y_offset: 0.25    # позиция вдоль промежутка рамка-стенка (0..0.7)
+      side: left
+      width: 0.3
+    - name: branch_b
+      y_offset: 0.45
+      side: right
+      width: 0.3
+ 
+ 
   camera_set_2:
     enabled: true
     attached_to: main_conveyor
@@ -76,7 +126,7 @@ camera_sets:
       side:
         eye_offset: [0.45, 0.0, 0.20]
         target_offset: [0.0, 0.0, 0.10]
-
+ 
   camera_set_1:
     enabled: false
     attached_to: main_conveyor
