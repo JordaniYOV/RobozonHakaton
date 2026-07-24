@@ -38,7 +38,7 @@ DISTRACTORS_DIR = "blender_/distractor"
 FRAMES_PER_MODEL = 1
 VAL_SPLIT = 0.15
 IMG_RES = 640
-LIGHT_ENERGY_BASE = 150
+LIGHT_ENERGY_BASE = 1
 
 TABLE_WIDTH = 0.50
 TABLE_LENGTH = 0.70
@@ -170,14 +170,21 @@ def create_rubber_material(obj):
 
 
 def create_object_material(obj):
-    color = (random.uniform(0.1, 0.9), random.uniform(0.1, 0.9), random.uniform(0.1, 0.9), 1.0)
-    return create_and_assign_material(obj, color, roughness=random.uniform(0.2, 0.8), metallic=0.0)
+    # Более темные цвета для объектов
+    color = (random.uniform(0.15, 0.4), random.uniform(0.15, 0.4), random.uniform(0.15, 0.4), 1.0)
+    # Меньше specular
+    mat = bproc.material.create(f"mat_{obj.get_name()}_{random.randint(0, 999999)}")
+    mat.set_principled_shader_value("Base Color", color)
+    mat.set_principled_shader_value("Roughness", random.uniform(0.5, 0.9))
+    mat.set_principled_shader_value("Metallic", 0.0)
+    obj.replace_materials(mat)
+    return mat
 
 
 def create_table_material(obj):
     color = random.choice(TABLE_COLORS)
-    rough = random.uniform(0.3, 0.9)
-    metal = random.uniform(0.0, 0.3)
+    rough = random.uniform(0.5, 0.95)
+    metal = random.uniform(0.0, 0.2)
     return create_and_assign_material(obj, color, roughness=rough, metallic=metal)
 
 
@@ -303,19 +310,34 @@ def set_hdri_background():
     hdri_files = glob.glob(os.path.join(HDRI_DIR, "*.hdr")) + glob.glob(os.path.join(HDRI_DIR, "*.exr"))
 
     print(f"Найдено HDRi: {len(hdri_files)}")
-    print(f"HDRi файлы: {hdri_files}")
+    if hdri_files:
+        print(f"HDRi файлы: {hdri_files}")
 
-    if hdri_files:  # 70% шанс HDRi
+    if hdri_files:
         hdri_path = random.choice(hdri_files)
-        print(f" Пробую загрузить: {hdri_path}")
+        abs_path = os.path.abspath(hdri_path)
+        print(f"Выбран HDRi: {os.path.basename(hdri_path)}")
+        print(f"Абсолютный путь: {abs_path}")
+        print(f"Файл существует: {os.path.exists(abs_path)}")
+
         try:
-            bproc.world.set_world_background_hdr_img(hdri_path)
-            print(f"  HDRi фон: {os.path.basename(hdri_path)}")
+            # Проверяем, что файл читается
+            with open(abs_path, 'rb') as f:
+                header = f.read(10)
+                print(f"Заголовок файла: {header}")
+
+            # Загружаем через BlenderProc
+            bproc.world.set_world_background_hdr_img(abs_path)
+            print(f"  ✓ HDRi фон успешно установлен: {os.path.basename(hdri_path)}")
             return True
         except Exception as e:
-            print(f"  Не удалось загрузить HDRi: {e}")
+            import traceback
+            print(f"  ✗ Не удалось загрузить HDRi: {e}")
+            traceback.print_exc()
+    else:
+        print("  ! Нет HDRi файлов в папке, используем fallback фон")
 
-    # Fallback: случайный темный градиент
+    # Fallback: случайный темный фон
     # bg_color = np.random.uniform([0.02, 0.02, 0.02], [0.20, 0.20, 0.20])
     # bproc.world.set_world_background_color(bg_color)
     # print(f"  Сплошной фон: {bg_color}")
@@ -325,13 +347,30 @@ def set_hdri_background():
 def build_scene_static():
     bproc.init()
 
+    print("=== Инициализация сцены ===")
+
     try:
         bpy.context.scene.view_settings.view_transform = "Standard"
+        print("  ✓ view_transform установлен")
     except Exception as e:
-        print(f"  Не удалось задать view_transform: {e}")
+        print(f"  ✗ Не удалось задать view_transform: {e}")
+
+    # Проверка папки HDRI
+    if os.path.exists(HDRI_DIR):
+        print(f"  Папка HDRI существует: {HDRI_DIR}")
+        hdri_count = len(glob.glob(os.path.join(HDRI_DIR, "*.hdr")))
+        print(f"  HDRi файлов в папке: {hdri_count}")
+    else:
+        print(f"  ! Папка HDRI не найдена: {HDRI_DIR}")
+        print(f"  Создаю папку...")
+        os.makedirs(HDRI_DIR, exist_ok=True)
 
     # Устанавливаем фон
-    set_hdri_background()
+    hdri_used = set_hdri_background()
+    if hdri_used:
+        print(f"  ✓ HDRi фон успешно загружен")
+    else:
+        print(f"  Используется fallback сплошной фон")
 
     box_walls = build_invisible_box()
     visible_borders = build_visible_borders()
@@ -359,10 +398,10 @@ def randomize_light():
         random.uniform(-0.2, 0.2),
         random.uniform(-0.1, 0.1)
     ])
-    main_light.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.5, LIGHT_ENERGY_BASE * 1.5))
+    main_light.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.5, LIGHT_ENERGY_BASE * 1.0))
     # Случайный цвет света (теплый/холодный)
-    temp = random.uniform(0.8, 1.0)
-    main_light.set_color([temp, temp * random.uniform(0.9, 1.0), temp * random.uniform(0.8, 1.0)])
+    temp = random.uniform(0.9, 1.0)
+    main_light.set_color([temp, temp * random.uniform(0.95, 1.0), temp * random.uniform(0.9, 1.0)])
     lights.append(main_light)
 
     # Fill light 1
@@ -378,7 +417,7 @@ def randomize_light():
         random.uniform(-0.3, 0.3),
         random.uniform(-0.3, 0.3)
     ])
-    fill_light.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.8))
+    fill_light.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
     lights.append(fill_light)
 
     # Fill light 2
@@ -394,7 +433,7 @@ def randomize_light():
         random.uniform(-0.3, 0.3),
         random.uniform(-0.3, 0.3)
     ])
-    fill_light2.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.8))
+    fill_light2.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
     lights.append(fill_light2)
 
     # Rim light (контровой) — иногда
@@ -406,11 +445,20 @@ def randomize_light():
             random.uniform(-2, 2),
             random.uniform(0.1, 0.5)
         ])
-        rim.set_energy(random.uniform(50, 150))
+        rim.set_energy(random.uniform(10, 30))
         rim.set_color([1.0, 1.0, 1.0])
         lights.append(rim)
 
     return lights
+
+
+def get_background_info():
+    """Получает информацию о текущем фоне."""
+    try:
+        # BlenderProc не имеет прямого API для получения фона, но мы можем вывести из настроек
+        return "Фон: настроен в set_hdri_background()"
+    except Exception as e:
+        return f"Ошибка получения информации о фоне: {e}"
 
 # ----------------------------------------------------------------------------
 # ПОСТОБРАБОТКА — имитация реальной камеры
@@ -459,13 +507,19 @@ def apply_postprocessing(rgb):
 # ----------------------------------------------------------------------------
 
 def save_rgb(img_path, rgb):
-    import imageio
-    rgb = np.asarray(rgb)
-    if rgb.dtype == np.uint8:
-        rgb_uint8 = rgb
+    import imageio.v2 as imageio
+
+    # rgb уже float 0-1 после обработки
+    rgb = np.clip(rgb, 0, 0.9)
+
+    # Конвертируем 0-1 в 0-255 uint8
+    rgb_uint8 = (rgb * 255).astype(np.uint8)
+
+    # Сохраняем с альфа-каналом (поддержка прозрачности)
+    if rgb.shape[2] == 4:  # RGBA
+        imageio.imwrite(img_path, rgb_uint8, pnginfo=None, compress_level=6)
     else:
-        rgb_uint8 = (np.clip(rgb, 0, 1) * 255).astype(np.uint8)
-    imageio.imwrite(img_path, rgb_uint8)
+        imageio.imwrite(img_path, rgb_uint8)
 
 
 # ----------------------------------------------------------------------------
@@ -571,6 +625,8 @@ def main():
                 loc = obj.get_location()
                 print(f"  После физики: {model_name} loc={loc}")
 
+                print(f"  Фон: HDRi установлен в set_hdri_background()")
+
                 if loc[2] < 0 or abs(loc[0]) > TABLE_WIDTH/2 or abs(loc[1]) > TABLE_LENGTH/2:
                     print(f"  !!! Объект вылетел/провалился, исправляю")
                     obj.set_location([
@@ -591,6 +647,17 @@ def main():
 
                 rgb = data["colors"][0]
                 segmap = data["category_id_segmaps"][0]
+
+                # Проверка значений
+                print(f"  RGB dtype={rgb.dtype}, min={rgb.min()}, max={rgb.max()}, mean={rgb.mean():.1f}")
+
+                # BlenderProc возвращает uint8 (0-255) - конвертируем в float (0-1)
+                rgb = rgb.astype(float) / 255.0
+
+                # Ограничиваем до 0.9 (чтобы не было полных белых)
+                rgb = np.clip(rgb, 0, 0.9)
+
+                print(f"  RGB после обрезки: min={rgb.min():.3f}, max={rgb.max():.3f}")
 
                 # Постобработка!
                 rgb = apply_postprocessing(rgb)
@@ -632,7 +699,7 @@ names:
     with open(os.path.join(OUTPUT_DIR, "data.yaml"), "w") as f:
         f.write(yaml_content)
 
-    print(f"Готово. Всего кадров: {frame_counter}")
+    print(f"Готово. Всего кадров (три проекции: сверху, сбоку, спереди): {frame_counter * 3}")
     print(f"data.yaml сохранён в {OUTPUT_DIR}/data.yaml")
 
 
