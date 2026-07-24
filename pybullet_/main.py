@@ -36,13 +36,15 @@ def load_configs():
 def build_full_scene(scene_cfg, objects_cfg):
     physics_utils.setup_world(scene_cfg["physics"])
 
-    conveyors = scene_builder.build_static_scene(scene_cfg)
+    conveyors, gate_wall, frame = scene_builder.build_static_scene(scene_cfg)
     main_bounds = conveyors["main"]["bounds"]
 
     print("Основной конвейер создан.")
     print(f"  Вход (y_start):  {main_bounds['y_start']:.2f} м")
     print(f"  Выход (y_end):   {main_bounds['y_end']:.2f} м")
     print(f"  Верх ленты (z):  {main_bounds['z_top']:.3f} м")
+
+    print(f"Рамка и стена созданы {gate_wall, frame}")
 
     print("Размещение товаров...")
     placed = object_manager.load_objects_batch(
@@ -57,9 +59,9 @@ def run_camera_shots(scene_cfg, conveyors, placed, out_dir=None, n_settle_steps=
     for _ in range(n_settle_steps):
         p.stepSimulation()
 
-    cam_set_cfg = scene_cfg["camera_sets"]["camera_set_2"]
+    cam_set_cfg = scene_cfg["detection_gate"]["camera_set"]
     if not cam_set_cfg.get("enabled"):
-        print("camera_set_2 отключён в конфиге (enabled: false).")
+        print("camera_set отключён в конфиге (enabled: false).")
         return
 
     main_bounds = conveyors["main"]["bounds"]

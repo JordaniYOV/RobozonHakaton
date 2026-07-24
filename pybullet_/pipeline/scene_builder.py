@@ -7,6 +7,8 @@
 import pybullet as p
 import numpy as np
 
+from .frame import create_gate_wall, create_frame, _box
+
 
 def create_floor(workzone_cfg):
     half_extents = [workzone_cfg["width"] / 2, workzone_cfg["length"] / 2, 0.01]
@@ -105,6 +107,31 @@ def create_conveyor(cfg, name="main"):
         "bounds": bounds,
     }
 
+def create_width_dividers(bounds, y_start, y_end, cfg):
+    """
+    Ставит поперечные бортики-разделители во всю ширину ленты (по оси X),
+    с равным шагом spacing вдоль ленты (по Y), в диапазоне [y_start, y_end].
+    Бортик — тонкая невысокая перемычка (высота height, толщина thickness),
+    не полноценная стенка: чисто визуальная разметка "слотов" под товары
+    и лёгкое физическое препятствие для позиционирования объекта на ленте.
+    """
+    thickness = cfg["dividers"]["divider_thickness"]
+    height = cfg["dividers"]["divider_height"]
+    spacing = cfg["dividers"]["divider_spacing"]
+    color = cfg["dividers"]["divider_color"]
+
+    cx = bounds["x_center"]
+    z_belt = bounds["z_top"]
+    half_extents = [bounds["width"] / 2, thickness / 2, height / 2]
+
+    ys = np.arange(y_start, y_end + 1e-6, spacing)
+    ids = []
+    for y in ys:
+        ids.append(_box(
+            half_extents, [cx, y, z_belt + height / 2], color,
+        ))
+    return ids
+
 
 def build_static_scene(scene_cfg):
     """
@@ -115,12 +142,23 @@ def build_static_scene(scene_cfg):
     """
     create_floor(scene_cfg["workzone"])
     draw_workzone_boundary(scene_cfg["workzone"])
-
+    
     conveyors = {}
     conveyors["main"] = create_conveyor(scene_cfg["main_conveyor"], name="main")
+    bounds = conveyors["main"]["bounds"]
+ 
+    # стенка — прямо на левом конце ленты (y_start)
+    wall_y = bounds["y_start"]
+    gate_wall = create_gate_wall(bounds, wall_y)
+    
+    FRAME_OFFSET_FROM_WALL = 0.7
 
+    # рамка — в 70 см от стенки, вглубь ленты
+    frame_y = wall_y + FRAME_OFFSET_FROM_WALL
+    frame = create_frame(bounds, frame_y)
+    divider_ids = create_width_dividers(bounds, bounds["y_start"], bounds["y_end"], scene_cfg)
     repack_cfg = scene_cfg.get("repack_conveyor", {})
     if repack_cfg.get("enabled"):
         conveyors["repack"] = create_conveyor(repack_cfg, name="repack")
 
-    return conveyors
+    return conveyors, frame, gate_wall

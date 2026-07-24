@@ -17,6 +17,12 @@ main_conveyor:
   # Расположение центра ленты в рабочей зоне
   center: [0.0, -1.5]
 
+dividers:
+  divider_spacing: 0.7
+  divider_height: 0.05
+  divider_thickness: 0.01
+  divider_color: [0.75, 0.75, 0.78, 1.0]
+
 # Вторая (доупаковочная) лента — включайте когда будете собирать эту ветку.
 # enabled: false пока не используется в основном пайплайне.
 repack_conveyor:
@@ -106,31 +112,10 @@ detection_gate:
       width: 0.3
  
  
-  camera_set_2:
+  camera_set:
     enabled: true
     attached_to: main_conveyor
     y_position: -1.5   # где вдоль ленты стоит этот пост (относительно центра)
-    img_size: 320
-    fov: 55
-    near_plane: 0.02
-    far_plane: 2.0
-    jitter_pos_m: 0.01
-    jitter_deg: 3
-    views:
-      top:
-        eye_offset: [0.0, 0.0, 0.55]
-        target_offset: [0.0, 0.0, 0.05]
-      front:
-        eye_offset: [0.0, -0.45, 0.30]
-        target_offset: [0.0, 0.0, 0.10]
-      side:
-        eye_offset: [0.45, 0.0, 0.20]
-        target_offset: [0.0, 0.0, 0.10]
- 
-  camera_set_1:
-    enabled: false
-    attached_to: main_conveyor
-    y_position: -2.2
     img_size: 320
     fov: 55
     near_plane: 0.02
