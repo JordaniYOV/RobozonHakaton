@@ -6,7 +6,9 @@ import random
 import shutil
 import tempfile
 import bpy
-# --- Colab paths ---
+from mathutils import Vector
+
+# # --- Colab paths ---
 # BASE_DIR = "/content/drive/MyDrive/blenderproc_yolo"
 # MODELS_DIR = os.path.join(BASE_DIR, "models")
 # OUTPUT_DIR = os.path.join(BASE_DIR, "output")
@@ -17,9 +19,9 @@ import bpy
 # os.makedirs(HDRI_DIR, exist_ok=True)
 # os.makedirs(DISTRACTORS_DIR, exist_ok=True)
 
-# ----------------------------------------------------------------------------
-# НАСТРОЙКИ
-# ----------------------------------------------------------------------------
+# # ----------------------------------------------------------------------------
+# # НАСТРОЙКИ
+# # ----------------------------------------------------------------------------
 # prefs = bpy.context.preferences.addons['cycles'].preferences
 # prefs.refresh_devices()
 # bproc.renderer.set_render_devices(
@@ -35,13 +37,13 @@ MODELS_DIR = "blender_/models"
 OUTPUT_DIR = "blender_/dataset"
 HDRI_DIR = "blender_/hdri"
 DISTRACTORS_DIR = "blender_/distractor"
-FRAMES_PER_MODEL = 1
+FRAMES_PER_MODEL = 100
 VAL_SPLIT = 0.15
 IMG_RES = 640
-LIGHT_ENERGY_BASE = 1
+LIGHT_ENERGY_BASE = 5
 
 TABLE_WIDTH = 0.50
-TABLE_LENGTH = 0.70
+TABLE_LENGTH = 4.20
 TABLE_HEIGHT = 0.02
 
 BOX_WIDTH = 0.50
@@ -92,15 +94,15 @@ def clear_blenderproc_cache():
 
 CAMERA_CONFIGS = {
     "top": {
-        "location": (0, 0, 0.5),
+        "location": (0, 0, 0.7),
         "look_at": (0, 0, 0),
         "jitter_pos": 0.02,
         "jitter_deg": 2.0,
         "placed": "top",
-        "fov": 90
+        "fov": 60
     },
     "front": {
-        "location": (0, -1.40, 0.25),
+        "location": (0, -1.45, 0.25),
         "look_at": (0, 0, 0.25),
         "jitter_pos": 0.02,
         "jitter_deg": 2.0,
@@ -108,7 +110,7 @@ CAMERA_CONFIGS = {
         "fov": 40
     },
     "side_left": {
-        "location": (-0.70, 0, 0.25),
+        "location": (-0.7, 0, 0.35),
         "look_at": (0, 0, 0.25),
         "jitter_pos": 0.02,
         "jitter_deg": 2.0,
@@ -168,15 +170,29 @@ def create_rubber_material(obj):
     color = random.choice(RUBBER_COLORS)
     return create_and_assign_material(obj, color, roughness=random.uniform(0.85, 0.98), metallic=0.0)
 
+def add_procedural_noise_texture(mat, obj):
+    nodes = mat.blender_obj.node_tree.nodes
+    links = mat.blender_obj.node_tree.links
+    
+    noise = nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = random.uniform(5, 50)
+    
+    principled = nodes.get('Principled BSDF')
+    links.new(noise.outputs['Fac'], principled.inputs['Roughness'])
 
 def create_object_material(obj):
     # Более темные цвета для объектов
-    color = (random.uniform(0.15, 0.4), random.uniform(0.15, 0.4), random.uniform(0.15, 0.4), 1.0)
+    color = (random.uniform(0.05, 0.9), random.uniform(0.05, 0.9), random.uniform(0.05, 0.9), 1.0)
     # Меньше specular
     mat = bproc.material.create(f"mat_{obj.get_name()}_{random.randint(0, 999999)}")
     mat.set_principled_shader_value("Base Color", color)
-    mat.set_principled_shader_value("Roughness", random.uniform(0.5, 0.9))
-    mat.set_principled_shader_value("Metallic", 0.0)
+    mat.set_principled_shader_value("Roughness", random.uniform(0.05, 0.95))
+    metallic = random.uniform(0.0, 1.0) if random.random() < 0.4 else 0.0
+    mat.set_principled_shader_value("Metallic", metallic)
+
+    if random.random() < 0.5:
+        add_procedural_noise_texture(mat, obj)
+
     obj.replace_materials(mat)
     return mat
 
@@ -187,6 +203,14 @@ def create_table_material(obj):
     metal = random.uniform(0.0, 0.2)
     return create_and_assign_material(obj, color, roughness=rough, metallic=metal)
 
+def create_frame_material(frames: list):
+    color = random.choice(RUBBER_COLORS)
+    rough = random.uniform(0.8, 0.95)
+    metal = random.uniform(37, 50)
+    frames_mat = []
+    for f in frames:
+        frames_mat.append(create_and_assign_material(f, color, roughness=rough, metallic=metal))
+    return frames_mat
 
 # ----------------------------------------------------------------------------
 # НЕВИДИМОСТЬ
@@ -224,7 +248,7 @@ def build_invisible_box():
 
     # ПОЛ (видимый) — разнообразная текстура
     floor = bproc.object.create_primitive("CUBE")
-    floor.set_scale([hw, hl, TABLE_HEIGHT / 2])
+    floor.set_scale([hw, TABLE_LENGTH / 2, TABLE_HEIGHT / 2])
     floor.set_location([0, 0, -TABLE_HEIGHT / 2])
     floor.set_cp("category_id", 0)
     floor.enable_rigidbody(active=False, collision_shape="BOX")
@@ -278,29 +302,50 @@ def build_invisible_box():
 
     return walls
 
+def create_laser(loc: list[float], rotation: list[float]):
+    laser = bproc.types.Light()
+    laser.set_type("AREA")
+    laser.set_energy(150)              # сильно меньше 200 — подберите экспериментально
+    laser.set_color([1.0, 0.05, 0.05])
+
+    light_data = bpy.data.lights[laser.blender_obj.data.name]
+    light_data.shape = 'RECTANGLE'
+    light_data.size = 0.7             # длина полосы вдоль объекта
+    light_data.size_y = 0.001          # узкая ширина — тонкая линия
+    light_data.spread = np.radians(0.01) # ограничивает угол излучения (Blender 2.9+),
+                                        # делает свет более направленным, а не всесторонним
+
+    laser.set_location(loc)
+    laser.set_rotation_euler(rotation)
+
 
 def build_visible_borders():
     borders = []
     hw = TABLE_WIDTH / 2
-    hl = TABLE_LENGTH / 2
+    hl = 0.35
     bt = BORDER_THICKNESS / 2
     bh = BORDER_HEIGHT / 2
 
-    left_border = bproc.object.create_primitive("CUBE")
-    left_border.set_scale([hw, bt, bh])
-    left_border.set_location([0, -hl, bh])
-    left_border.set_cp("category_id", 0)
-    left_border.enable_rigidbody(active=False, collision_shape="BOX")
-    create_rubber_material(left_border)
-    borders.append(left_border)
+    mbl = TABLE_LENGTH / 2
+    mbh = BORDER_HEIGHT / 1.9
 
-    right_border = bproc.object.create_primitive("CUBE")
-    right_border.set_scale([hw, bt, bh])
-    right_border.set_location([0, hl, bh])
-    right_border.set_cp("category_id", 0)
-    right_border.enable_rigidbody(active=False, collision_shape="BOX")
-    create_rubber_material(right_border)
-    borders.append(right_border)
+    borders_spec = [
+        ([hw, bt, bh], [0, -hl, bh]), 
+        ([hw, bt, bh], [0, hl, bh]),
+        ([hw, bt, bh], [0, 0.7, bh]), 
+        ([hw, bt, bh], [0, 1.4, bh]), 
+        ([hw, bt, bh], [0, 2.1, bh]),
+        ([bt, mbl, mbh], [-hw, 0, mbh]), 
+        ([bt, mbl, mbh], [hw, 0, mbh])
+    ]
+    for scale, location in borders_spec: 
+        border = bproc.object.create_primitive("CUBE")
+        border.set_scale(scale)
+        border.set_location(location)
+        border.set_cp("category_id", 0)
+        border.enable_rigidbody(active=False, collision_shape="BOX")
+        create_rubber_material(border)
+        borders.append(border)
 
     return borders
 
@@ -328,6 +373,9 @@ def set_hdri_background():
 
             # Загружаем через BlenderProc
             bproc.world.set_world_background_hdr_img(abs_path)
+            bpy.data.worlds["World"].node_tree.nodes["Environment Texture"].texture_mapping.rotation[2] = random.uniform(0, 2*np.pi)
+            # и случайную яркость окружения
+            bproc.world.set_world_background_hdr_img(abs_path, strength=random.uniform(0.5, 1.5))
             print(f"  ✓ HDRi фон успешно установлен: {os.path.basename(hdri_path)}")
             return True
         except Exception as e:
@@ -343,6 +391,21 @@ def set_hdri_background():
     # print(f"  Сплошной фон: {bg_color}")
     return False
 
+def create_frame():
+    
+    posts = [
+        # 2 стойки (высота 0.5 м, толщина 6 см)
+        ([-0.70, 0, 0], [0.02, 0.34, 0.72]),
+        ([ 0.70, 0, 0], [0.02, 0.34, 0.72]),
+        # верхняя и нижняя перекладина\
+        ([0, 0, 0.70], [0.70, 0.34, 0.02]),
+        ([0, 0, -0.70], [0.70, 0.34, 0.02])
+    ]
+    frames = []
+    for pos, scale in posts:
+        frames.append(bproc.object.create_primitive('CUBE', scale=scale, location=pos))
+
+    create_frame_material(frames)
 
 def build_scene_static():
     bproc.init()
@@ -365,15 +428,9 @@ def build_scene_static():
         print(f"  Создаю папку...")
         os.makedirs(HDRI_DIR, exist_ok=True)
 
-    # Устанавливаем фон
-    hdri_used = set_hdri_background()
-    if hdri_used:
-        print(f"  ✓ HDRi фон успешно загружен")
-    else:
-        print(f"  Используется fallback сплошной фон")
-
     box_walls = build_invisible_box()
     visible_borders = build_visible_borders()
+    create_frame()
     bproc.camera.set_resolution(IMG_RES, IMG_RES)
     return box_walls, visible_borders
 
@@ -408,14 +465,10 @@ def randomize_light():
     fill_light = bproc.types.Light()
     fill_light.set_type("AREA")
     fill_light.set_location([
-        random.uniform(1.5, 3.0),
-        random.uniform(-1.0, 1.0),
-        random.uniform(0.5, 2.0)
-    ])
+        -0.1, 0, 0.70
+])
     fill_light.set_rotation_euler([
-        random.uniform(0.0, 0.5),
-        random.uniform(-0.3, 0.3),
-        random.uniform(-0.3, 0.3)
+        0, 0, 0
     ])
     fill_light.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
     lights.append(fill_light)
@@ -424,31 +477,37 @@ def randomize_light():
     fill_light2 = bproc.types.Light()
     fill_light2.set_type("AREA")
     fill_light2.set_location([
-        random.uniform(-3.0, -1.5),
-        random.uniform(-1.0, 1.0),
-        random.uniform(0.5, 2.0)
+        0.1, 0, 0.7
     ])
     fill_light2.set_rotation_euler([
-        random.uniform(0.0, 0.5),
-        random.uniform(-0.3, 0.3),
-        random.uniform(-0.3, 0.3)
+        0, 0, 0
     ])
     fill_light2.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
     lights.append(fill_light2)
 
-    # Rim light (контровой) — иногда
-    if random.random() < 0.5:
-        rim = bproc.types.Light()
-        rim.set_type("POINT")
-        rim.set_location([
-            random.uniform(-2, 2),
-            random.uniform(-2, 2),
-            random.uniform(0.1, 0.5)
-        ])
-        rim.set_energy(random.uniform(10, 30))
-        rim.set_color([1.0, 1.0, 1.0])
-        lights.append(rim)
-
+    # Fill light 2
+    fill_light3 = bproc.types.Light()
+    fill_light3.set_type("AREA")
+    fill_light3.set_location([
+        0.35, 0, 0.35
+    ])
+    fill_light3.set_rotation_euler([
+        0, 0, 0
+    ])
+    fill_light3.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
+    lights.append(fill_light3)
+    
+    # Fill light 2
+    fill_light4 = bproc.types.Light()
+    fill_light4.set_type("AREA")
+    fill_light4.set_location([
+        -0.35, 0, 0.35
+    ])
+    fill_light4.set_rotation_euler([
+        0, 0, 0
+    ])
+    fill_light4.set_energy(random.uniform(LIGHT_ENERGY_BASE * 0.3, LIGHT_ENERGY_BASE * 0.7))
+    lights.append(fill_light4)
     return lights
 
 
@@ -539,8 +598,8 @@ def randomize_pose(obj):
     margin = 0.05
     obj.set_location([
         random.uniform(-TABLE_WIDTH / 2 + margin, TABLE_WIDTH / 2 - margin),
-        random.uniform(-TABLE_LENGTH / 2 + margin, TABLE_LENGTH / 2 - margin),
-        random.uniform(0.03, 0.15)  # разная высота падения
+        random.uniform(-0.70 / 2 + margin, 0.70 / 2 - margin),
+        random.uniform(0.03, 0.10)  # разная высота падения
     ])
     obj.set_rotation_euler([
         random.uniform(0, 2 * np.pi),
@@ -571,10 +630,29 @@ def bbox_to_yolo_line(bbox, img_w, img_h, class_id=0):
     h = (y2 - y1) / img_h
     return f"{class_id} {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}"
 
-
 # ----------------------------------------------------------------------------
 # MAIN
 # ----------------------------------------------------------------------------
+
+def get_camera_intrinsics():
+    """Вручную из bpy, если BlenderProc не выдал."""
+    cam = bpy.data.objects['Camera']  # имя вашей камеры
+    cam_data = cam.data
+    
+    scene = bpy.context.scene
+    W = scene.render.resolution_x
+    H = scene.render.resolution_y
+    
+    # Фокусное расстояние в пикселях
+    focal_px = cam_data.lens * W / cam_data.sensor_width
+    
+    K = np.array([
+        [focal_px, 0,        W / 2],
+        [0,        focal_px, H / 2],
+        [0,        0,        1    ]
+    ], dtype=np.float32)
+    
+    return K
 
 def main():
     print("Очистка кэша BlenderProc...")
@@ -599,14 +677,18 @@ def main():
     box_walls, visible_borders = build_scene_static()
     frame_counter = 0
 
+    create_laser(loc=[0, -0.25, 0.68], rotation=[np.radians(15), 0, 0])
+    create_laser(loc=[-0.25, -0.25, 0.25], rotation=[0, -np.pi/2, np.radians(15)])
+  
+
     for model_path in model_paths:
         model_name = os.path.splitext(os.path.basename(model_path))[0]
         print(f"--- Модель: {model_name} ---")
 
         for i in range(FRAMES_PER_MODEL):
+            set_hdri_background()
             obj = load_model(model_path)
             randomize_pose(obj)
-
             for cam_name, cfg in CAMERA_CONFIGS.items():
                 bproc.utility.reset_keyframes()
                 cam2world = get_fixed_camera_pose(cfg)
@@ -616,7 +698,7 @@ def main():
                 obj.enable_rigidbody(active=True, collision_shape="CONVEX_HULL")
 
                 bproc.object.simulate_physics_and_fix_final_poses(
-                    min_simulation_time=1.0,
+                    min_simulation_time=2.0,
                     max_simulation_time=3.0,
                     check_object_interval=0.5,
                 )
@@ -643,6 +725,18 @@ def main():
                 )
                 bproc.renderer.set_max_amount_of_samples(random.randint(16, 64))
 
+                bpy.context.scene.render.engine = 'CYCLES'
+
+                cycles = bpy.context.scene.cycles
+                cycles.samples = 64
+                cycles.use_denoising = True
+                cycles.device = 'CPU'
+                bpy.context.scene.cycles.film_exposure = 0.8
+
+                bpy.context.scene.view_settings.view_transform = 'Filmic'
+                bpy.context.scene.view_settings.look = 'High Contrast'
+
+
                 data = bproc.renderer.render()
 
                 rgb = data["colors"][0]
@@ -666,9 +760,9 @@ def main():
 
                 split = "val" if random.random() < VAL_SPLIT else "train"
                 fname = f"{model_name}_{i:04d}_{cam_name}"
-
                 img_path = os.path.join(OUTPUT_DIR, "images", split, fname + ".png")
                 label_path = os.path.join(OUTPUT_DIR, "labels", split, fname + ".txt")
+
 
                 save_rgb(img_path, rgb)
 

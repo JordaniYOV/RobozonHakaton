@@ -91,6 +91,7 @@ def load_objects_batch(objects_cfg, bounds, physics_cfg, placement_cfg, base_dir
     (привязки категории после классификации, логирования и т.д.).
     """
     placed = []
+    body_ids = []
     spacing = placement_cfg["spacing"]
 
     active_objects = [o for o in objects_cfg if o.get("enabled", True)]
@@ -100,10 +101,11 @@ def load_objects_batch(objects_cfg, bounds, physics_cfg, placement_cfg, base_dir
         body_id = place_object(
             obj_cfg, bounds, physics_cfg, placement_cfg, y_offset, base_dir
         )
+        body_ids.append(body_id)
         placed.append({"name": obj_cfg["name"], "body_id": body_id, "config": obj_cfg})
         print(f"  [+] {obj_cfg['name']} -> body_id={body_id}, y_offset={y_offset:.2f} м")
 
-    return placed
+    return placed, body_ids
 
 
 def swap_to_box(body_id, box_size_mm, bounds_or_pos, physics_cfg, mass_kg=2.0,

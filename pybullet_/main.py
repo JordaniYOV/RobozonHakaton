@@ -19,7 +19,7 @@ import time
 import yaml
 import pybullet as p
 
-from pipeline import scene_builder, object_manager, cameras, physics_utils
+from pipeline import scene_builder, object_manager, cameras, physics_utils, belt_motion
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(BASE_DIR, "pybullet_/config")
@@ -47,11 +47,11 @@ def build_full_scene(scene_cfg, objects_cfg):
     print(f"Рамка и стена созданы {gate_wall, frame}")
 
     print("Размещение товаров...")
-    placed = object_manager.load_objects_batch(
+    placed, body_ids = object_manager.load_objects_batch(
         objects_cfg, main_bounds, scene_cfg["physics"], scene_cfg["placement"], BASE_DIR
     )
 
-    return conveyors, placed
+    return conveyors, placed, body_ids
 
 
 def run_camera_shots(scene_cfg, conveyors, placed, out_dir=None, n_settle_steps=240):
@@ -81,14 +81,19 @@ def run_gui(scene_cfg, objects_cfg):
     p.resetDebugVisualizerCamera(
         cameraDistance=8, cameraYaw=45, cameraPitch=-35, cameraTargetPosition=[0, 0, 0.6]
     )
-    conveyors, placed = build_full_scene(scene_cfg, objects_cfg)
+    conveyors, placed, body_ids = build_full_scene(scene_cfg, objects_cfg)
     run_camera_shots(scene_cfg, conveyors, placed)
     print("GUI запущен. Красный контур — границы рабочей зоны, синие линии — оси.")
     print(f"Размещено объектов: {len(placed)}")
+    bounds = conveyors["main"]["bounds"]
+    speed = scene_cfg["belt_speed_mps"]
+    loop = scene_cfg["loop_belt"]
+    fixed_time = scene_cfg["physics"]["fixed_time_step"]
     try:
         while True:
             p.stepSimulation()
-            time.sleep(scene_cfg["physics"]["fixed_time_step"])
+            belt_motion.move_objects_along_belt(bounds, body_ids, speed, fixed_time, loop=loop)
+            time.sleep(fixed_time)
     except KeyboardInterrupt:
         pass
     finally:
