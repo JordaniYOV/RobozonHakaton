@@ -26,22 +26,22 @@ def apply_contact_settings(body_id, physics_cfg):
         contactStiffness=physics_cfg["contact_stiffness"],
         contactDamping=physics_cfg["contact_damping"],
         ccdSweptSphereRadius=physics_cfg["ccd_swept_sphere_radius"],
-        # ccdMotionThreshold=physics_cfg["ccd_motion_threshold"],
+      
     )
 
 
-def measure_aabb_offsets(col_id, vis_id, probe_position):
+def measure_aabb_offsets(col_id, vis_id, probe_position, orientation=(0, 0, 0, 1)):
     """
-    Создаёт временное тело в probe_position, замеряет его AABB и удаляет.
-    Возвращает (bottom_offset, center_offset) — насколько origin меша выше
-    нижней точки объекта, и насколько геометрический центр смещён от origin.
-    Нужно, чтобы корректно поставить объект НА поверхность (не проваливаясь,
-    не паря в воздухе) и задать физически верный центр масс, независимо от
-    того, где реально находится origin в исходном файле модели.
+    Создаёт временное тело в probe_position (с заданной orientation — важно
+    передавать ту же ориентацию, в которой объект реально будет заспавнен,
+    иначе расчёт смещения окажется неверным для повёрнутых объектов) и
+    замеряет его AABB. Возвращает (bottom_offset, center_offset) — насколько
+    origin меша выше нижней точки объекта, и насколько геометрический центр
+    смещён от origin, В ЭТОЙ ориентации.
     """
     temp_id = p.createMultiBody(
         baseMass=0, baseCollisionShapeIndex=col_id, baseVisualShapeIndex=vis_id,
-        basePosition=probe_position,
+        basePosition=probe_position, baseOrientation=orientation,
     )
     aabb_min, aabb_max = p.getAABB(temp_id)
     p.removeBody(temp_id)

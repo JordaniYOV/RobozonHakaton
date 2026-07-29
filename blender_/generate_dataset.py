@@ -37,7 +37,7 @@ MODELS_DIR = "blender_/models"
 OUTPUT_DIR = "blender_/dataset"
 HDRI_DIR = "blender_/hdri"
 DISTRACTORS_DIR = "blender_/distractor"
-FRAMES_PER_MODEL = 100
+FRAMES_PER_MODEL = 1
 VAL_SPLIT = 0.15
 IMG_RES = 640
 LIGHT_ENERGY_BASE = 5
@@ -102,19 +102,27 @@ CAMERA_CONFIGS = {
         "fov": 60
     },
     "front": {
-        "location": (0, -1.45, 0.25),
-        "look_at": (0, 0, 0.25),
+        "location": (0, -1.45, 0.389),
+        "look_at": (0, 0, 0),
         "jitter_pos": 0.02,
         "jitter_deg": 2.0,
         "placed": "front",
-        "fov": 40
+        "fov": 30
     },
     "side_left": {
-        "location": (-0.7, 0, 0.35),
-        "look_at": (0, 0, 0.25),
+        "location": (0.389, 0.700, 0.389),
+        "look_at": (0, 0, 0),
         "jitter_pos": 0.02,
         "jitter_deg": 2.0,
         "placed": "side_left",
+        "fov": 60
+    },
+    "side_right": {
+        "location": (-0.389, -0.700, 0.389),
+        "look_at": (0, 0, 0),
+        "jitter_pos": 0.02,
+        "jitter_deg": 2.0,
+        "placed": "side_right",
         "fov": 60
     },
 }
@@ -677,8 +685,9 @@ def main():
     box_walls, visible_borders = build_scene_static()
     frame_counter = 0
 
-    create_laser(loc=[0, -0.25, 0.68], rotation=[np.radians(15), 0, 0])
-    create_laser(loc=[-0.25, -0.25, 0.25], rotation=[0, -np.pi/2, np.radians(15)])
+    # create_laser(loc=[-0.500, 0.750, -0.350], rotation=[0.05, 0.05, 0.15])
+    # create_laser(loc=[0.500, 0.750, 0.350], rotation=[-0.05, -0.05, 0.15])
+    create_laser(loc=[0, -0.70, 0.70], rotation=[-(np.radians(15)), 0, 0])
   
 
     for model_path in model_paths:

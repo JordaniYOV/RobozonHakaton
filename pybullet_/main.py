@@ -36,7 +36,7 @@ def load_configs():
 def build_full_scene(scene_cfg, objects_cfg):
     physics_utils.setup_world(scene_cfg["physics"])
 
-    conveyors, gate_wall, frame = scene_builder.build_static_scene(scene_cfg)
+    conveyors, gate_wall, frame, divider_ids = scene_builder.build_static_scene(scene_cfg)
     main_bounds = conveyors["main"]["bounds"]
 
     print("Основной конвейер создан.")
@@ -51,7 +51,7 @@ def build_full_scene(scene_cfg, objects_cfg):
         objects_cfg, main_bounds, scene_cfg["physics"], scene_cfg["placement"], BASE_DIR
     )
 
-    return conveyors, placed, body_ids
+    return conveyors, placed, body_ids, divider_ids
 
 
 def run_camera_shots(scene_cfg, conveyors, placed, out_dir=None, n_settle_steps=240):
@@ -81,7 +81,7 @@ def run_gui(scene_cfg, objects_cfg):
     p.resetDebugVisualizerCamera(
         cameraDistance=8, cameraYaw=45, cameraPitch=-35, cameraTargetPosition=[0, 0, 0.6]
     )
-    conveyors, placed, body_ids = build_full_scene(scene_cfg, objects_cfg)
+    conveyors, placed, body_ids, divider_ids = build_full_scene(scene_cfg, objects_cfg)
     run_camera_shots(scene_cfg, conveyors, placed)
     print("GUI запущен. Красный контур — границы рабочей зоны, синие линии — оси.")
     print(f"Размещено объектов: {len(placed)}")
@@ -92,7 +92,9 @@ def run_gui(scene_cfg, objects_cfg):
     try:
         while True:
             p.stepSimulation()
-            belt_motion.move_objects_along_belt(bounds, body_ids, speed, fixed_time, loop=loop)
+            belt_motion.move_objects_along_belt(bounds=bounds, body_ids=body_ids, speed_mps=speed, dt=fixed_time, loop=loop)
+            belt_motion.move_objects_along_belt(bounds=bounds, body_ids=divider_ids, speed_mps=speed, dt=fixed_time, loop=loop, force=True)
+
             time.sleep(fixed_time)
     except KeyboardInterrupt:
         pass

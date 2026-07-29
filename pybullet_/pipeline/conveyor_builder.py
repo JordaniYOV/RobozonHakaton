@@ -175,7 +175,9 @@ def create_conveyor(cfg, name="conveyor"):
         "end": end_point,
         "center": center,
         "orientation": quat,
-        "surface_offset_local": belt_thickness / 2,
+        "surface_offset_local": belt_thickness / 2,  # локальная Z поверхности ленты
+                                                        # относительно center — ВСЕГДА
+                                                        # однозначно, не путать с z_top ниже
         "z_top": belt_thickness / 2,
         "z_top_world": z_top_world,
         "width": width,
