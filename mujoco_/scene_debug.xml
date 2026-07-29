@@ -1,0 +1,239 @@
+<mujoco model="sorting_scene">
+  <compiler angle="degree" coordinate="local" autolimits="true"/>
+
+  <option timestep="0.001" gravity="0 0 -9.81" iterations="100" solver="Newton" integrator="implicitfast">
+    <flag warmstart="enable" multiccd="enable"/>
+  </option>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.6 0.8 1.0" rgb2="0.2 0.4 0.8" width="512" height="512"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1=".2 .3 .4" rgb2=".1 .2 .3" width="512" height="512"/>
+    <material name="grid_mat" texture="grid" texrepeat="8 8" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 6" dir="0 0 -1" diffuse="0.8 0.8 0.8" specular="0.3 0.3 0.3"/>
+    <light pos="3 3 4" dir="-1 -1 -1" diffuse="0.4 0.4 0.4"/>
+
+    <geom name="floor" type="plane" size="15 15 0.1" material="grid_mat"/>
+
+  <body name="main_line_base" pos="0.0 0.0 1.0" euler="0.0 0.0 0.0">
+    <geom type="box" size="2.5 0.02 0.02" pos="0  0.52 0.7" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="2.5 0.02 0.02" pos="0 -0.52 0.7" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.02 0.54 0.02" pos="-2.46 0 0.7" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.02 0.54 0.02" pos=" 2.46 0 0.7" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos=" 2.44  0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos=" 2.44 -0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos="-2.44  0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos="-2.44 -0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos=" 0.0  0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.32999999999999996" pos=" 0.0 -0.44 0.32999999999999996" rgba="0.25 0.25 0.28 1.0"/>
+    <geom name="main_line_belt" type="box" size="2.5 0.5 0.005" pos="0 0 0.737" rgba="0.15 0.15 0.15 1.0" friction="1.0 0.005 0.0001" solref="0.02 1.0" solimp="0.9 0.95 0.001 0.5 2.0" surfacevel="1.0 0 0"/>
+    <body name="main_line_roller_0" pos="-2.375 0 0.7">
+      <joint name="main_line_roller_0_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_1" pos="-2.125 0 0.7">
+      <joint name="main_line_roller_1_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_2" pos="-1.875 0 0.7">
+      <joint name="main_line_roller_2_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_3" pos="-1.625 0 0.7">
+      <joint name="main_line_roller_3_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_4" pos="-1.375 0 0.7">
+      <joint name="main_line_roller_4_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_5" pos="-1.125 0 0.7">
+      <joint name="main_line_roller_5_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_6" pos="-0.875 0 0.7">
+      <joint name="main_line_roller_6_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_7" pos="-0.625 0 0.7">
+      <joint name="main_line_roller_7_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_8" pos="-0.375 0 0.7">
+      <joint name="main_line_roller_8_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_9" pos="-0.125 0 0.7">
+      <joint name="main_line_roller_9_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_10" pos="0.125 0 0.7">
+      <joint name="main_line_roller_10_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_11" pos="0.375 0 0.7">
+      <joint name="main_line_roller_11_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_12" pos="0.625 0 0.7">
+      <joint name="main_line_roller_12_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_13" pos="0.875 0 0.7">
+      <joint name="main_line_roller_13_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_14" pos="1.125 0 0.7">
+      <joint name="main_line_roller_14_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_15" pos="1.375 0 0.7">
+      <joint name="main_line_roller_15_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_16" pos="1.625 0 0.7">
+      <joint name="main_line_roller_16_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_17" pos="1.875 0 0.7">
+      <joint name="main_line_roller_17_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_18" pos="2.125 0 0.7">
+      <joint name="main_line_roller_18_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="main_line_roller_19" pos="2.375 0 0.7">
+      <joint name="main_line_roller_19_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.49" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <geom type="box" size="2.5 0.01 0.03" pos="0  0.51 0.77" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="2.5 0.01 0.03" pos="0 -0.51 0.77" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="0.01 0.47 0.025" pos="-1.5 0 0.765" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="0.01 0.47 0.025" pos="-0.5 0 0.765" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="0.01 0.47 0.025" pos="0.5 0 0.765" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="0.01 0.47 0.025" pos="1.5 0 0.765" rgba="0.15 0.55 0.85 0.9"/>
+  </body>
+  <body name="sort_line_base" pos="5.5 0.0 0.8" euler="0.0 0.0 90.0">
+    <geom type="box" size="1.25 0.02 0.02" pos="0  0.32 0.6" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="1.25 0.02 0.02" pos="0 -0.32 0.6" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.02 0.33999999999999997 0.02" pos="-1.21 0 0.6" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.02 0.33999999999999997 0.02" pos=" 1.21 0 0.6" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos=" 1.19  0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos=" 1.19 -0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos="-1.19  0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos="-1.19 -0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos=" 0.0  0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom type="box" size="0.03 0.03 0.27999999999999997" pos=" 0.0 -0.24 0.27999999999999997" rgba="0.25 0.25 0.28 1.0"/>
+    <geom name="sort_line_belt" type="box" size="1.25 0.3 0.005" pos="0 0 0.637" rgba="0.15 0.15 0.15 1.0" friction="1.0 0.005 0.0001" solref="0.02 1.0" solimp="0.9 0.95 0.001 0.5 2.0" surfacevel="-0.8 0 0"/>
+    <body name="sort_line_roller_0" pos="-1.1458333333333333 0 0.6">
+      <joint name="sort_line_roller_0_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_1" pos="-0.9374999999999999 0 0.6">
+      <joint name="sort_line_roller_1_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_2" pos="-0.7291666666666665 0 0.6">
+      <joint name="sort_line_roller_2_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_3" pos="-0.5208333333333333 0 0.6">
+      <joint name="sort_line_roller_3_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_4" pos="-0.3124999999999999 0 0.6">
+      <joint name="sort_line_roller_4_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_5" pos="-0.10416666666666652 0 0.6">
+      <joint name="sort_line_roller_5_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_6" pos="0.10416666666666674 0 0.6">
+      <joint name="sort_line_roller_6_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_7" pos="0.3125000000000002 0 0.6">
+      <joint name="sort_line_roller_7_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_8" pos="0.5208333333333335 0 0.6">
+      <joint name="sort_line_roller_8_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_9" pos="0.7291666666666667 0 0.6">
+      <joint name="sort_line_roller_9_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_10" pos="0.9375000000000002 0 0.6">
+      <joint name="sort_line_roller_10_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <body name="sort_line_roller_11" pos="1.1458333333333337 0 0.6">
+      <joint name="sort_line_roller_11_joint" type="hinge" axis="0 1 0" pos="0 0 0" damping="0.01"/>
+      <geom type="cylinder" size="0.03 0.29" quat="0.7071 0.7071 0 0" rgba="0.5 0.5 0.5 1" contype="0" conaffinity="0"/>
+    </body>
+    <geom type="box" size="1.25 0.01 0.03" pos="0  0.31 0.67" rgba="0.15 0.55 0.85 0.9"/>
+    <geom type="box" size="1.25 0.01 0.03" pos="0 -0.31 0.67" rgba="0.15 0.55 0.85 0.9"/>
+  </body>
+
+
+    <body name="box_red" pos="-2.0  0.15 1.45">
+      <freejoint/>
+      <geom type="box" size="0.08 0.08 0.08" mass="0.2" rgba="0.9 0.15 0.15 1" friction="0.8 0.005 0.0001"/>
+    </body>
+    <body name="box_green" pos="-2.0 -0.10 1.45">
+      <freejoint/>
+      <geom type="box" size="0.07 0.07 0.07" mass="0.15" rgba="0.15 0.85 0.15 1" friction="0.8 0.005 0.0001"/>
+    </body>
+    <body name="sphere_blue" pos="-2.0  0.30 1.40">
+      <freejoint/>
+      <geom type="sphere" size="0.07" mass="0.18" rgba="0.15 0.25 0.9 1" friction="0.8 0.005 0.0001"/>
+    </body>
+    <body name="cyl_yellow" pos="-2.0 -0.25 1.42">
+      <freejoint/>
+      <geom type="cylinder" size="0.06 0.10" mass="0.22" rgba="0.9 0.8 0.1 1" quat="0.7071 0 0.7071 0" friction="0.8 0.005 0.0001"/>
+    </body>
+    
+
+ 
+  </worldbody>
+
+  <actuator>
+    <velocity name="main_line_roller_0_act" joint="main_line_roller_0_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_1_act" joint="main_line_roller_1_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_2_act" joint="main_line_roller_2_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_3_act" joint="main_line_roller_3_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_4_act" joint="main_line_roller_4_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_5_act" joint="main_line_roller_5_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_6_act" joint="main_line_roller_6_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_7_act" joint="main_line_roller_7_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_8_act" joint="main_line_roller_8_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_9_act" joint="main_line_roller_9_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_10_act" joint="main_line_roller_10_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_11_act" joint="main_line_roller_11_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_12_act" joint="main_line_roller_12_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_13_act" joint="main_line_roller_13_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_14_act" joint="main_line_roller_14_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_15_act" joint="main_line_roller_15_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_16_act" joint="main_line_roller_16_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_17_act" joint="main_line_roller_17_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_18_act" joint="main_line_roller_18_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="main_line_roller_19_act" joint="main_line_roller_19_joint" kv="100" ctrlrange="-12.0 12.0"/>
+    <velocity name="sort_line_roller_0_act" joint="sort_line_roller_0_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_1_act" joint="sort_line_roller_1_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_2_act" joint="sort_line_roller_2_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_3_act" joint="sort_line_roller_3_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_4_act" joint="sort_line_roller_4_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_5_act" joint="sort_line_roller_5_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_6_act" joint="sort_line_roller_6_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_7_act" joint="sort_line_roller_7_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_8_act" joint="sort_line_roller_8_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_9_act" joint="sort_line_roller_9_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_10_act" joint="sort_line_roller_10_joint" kv="100" ctrlrange="-10.0 10.0"/>
+    <velocity name="sort_line_roller_11_act" joint="sort_line_roller_11_joint" kv="100" ctrlrange="-10.0 10.0"/>
+  </actuator>
+</mujoco>
