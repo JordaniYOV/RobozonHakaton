@@ -1,95 +1,79 @@
 """
-Лазерный датчик (ray-casting) для MuJoCo.
+Симуляция лазерного (фотоэлектрического) датчика на конвейере.
 
-Использует mj_ray и рисует луч в окне viewer.
-Добавьте в XML site-ы для позиционирования:
-    <site name="laser_1" pos="0 0 1" euler="0 0 0" size="0.01"/>
+Работает через raycasting (mujoco.mj_ray): луч летит от эмиттера к
+приёмнику поперёк ленты. Если по пути луч встречает геометрию раньше,
+чем долетает до приёмника — значит объект перекрыл луч, ровно как
+на настоящем optical/through-beam датчике на конвейерной линии.
 """
+from dataclasses import dataclass
+from typing import Optional, Set
+
 import numpy as np
 import mujoco
 
 
+@dataclass
+class LaserEvent:
+    time: float
+    body_name: str
+    geom_id: int
+    hit_point: np.ndarray
+
+
 class LaserSensor:
-    """
-    Лазерный датчик на базе mj_ray.
-
-    Parameters
-    ----------
-    model, data : объекты MuJoCo
-    site_name : str
-        Имя <site> в XML.
-    max_range : float
-        Максимальная дистанция луча (м).
-    color_hit : tuple
-        Цвет при обнаружении (RGBA).
-    color_miss : tuple
-        Цвет при отсутствии объекта.
-    """
-
-    def __init__(
-        self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        site_name: str,
-        max_range: float = 3.0,
-        color_hit=(1.0, 0.0, 0.0, 1.0),
-        color_miss=(0.0, 1.0, 0.0, 0.4),
-    ):
+    def __init__(self, model, cfg, belt_geom_id: Optional[int] = None,
+                 ignore_geom_ids: Optional[Set[int]] = None):
         self.model = model
-        self.data = data
-        self.max_range = max_range
-        self.color_hit = np.array(color_hit, dtype=np.float32)
-        self.color_miss = np.array(color_miss, dtype=np.float32)
+        self.cfg = cfg
 
-        self.site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, site_name)
-        if self.site_id < 0:
-            raise ValueError(f"Site '{site_name}' не найден в модели!")
+        half_beam = cfg.belt_width / 2 + cfg.laser_margin
+        self.emitter = np.array([cfg.laser_x, -half_beam, cfg.laser_z], dtype=np.float64)
+        self.receiver = np.array([cfg.laser_x, half_beam, cfg.laser_z], dtype=np.float64)
 
-        self.hit_dist = max_range
-        self.hit_pos = np.zeros(3)
+        beam_vec = self.receiver - self.emitter
+        self.beam_length = float(np.linalg.norm(beam_vec))
+        self.beam_dir = beam_vec / self.beam_length
 
-    def read(self) -> float:
-        """Выпускает луч и возвращает расстояние до ближайшего geom."""
-        p = self.data.site_xpos[self.site_id]
-        mat = self.data.site_xmat[self.site_id].reshape(3, 3)
-        direction = mat @ np.array([1.0, 0.0, 0.0])
+        # геометрию самой ленты/рамы игнорируем — нас интересуют только объекты
+        self.ignore_geom_ids: Set[int] = set(ignore_geom_ids or [])
+        if belt_geom_id is not None:
+            self.ignore_geom_ids.add(belt_geom_id)
 
-        geomgroup = np.ones(6, dtype=np.uint8)
-        bodyexclude = np.array([], dtype=np.int32)
-        hit = np.zeros(3)
+        self._prev_broken = False
 
+    def check(self, data, sim_time: float) -> Optional[LaserEvent]:
+        """Возвращает LaserEvent только в момент, когда луч только что
+        перекрылся (событие фронта — как настоящий датчик, не спамит
+        каждый физический шаг). Если луч уже был перекрыт — вернёт None,
+        пока объект не проедет и датчик не освободится."""
+        geomid = np.zeros(1, dtype=np.int32)
         dist = mujoco.mj_ray(
-            self.model, self.data, p, direction,
-            geomgroup, bodyexclude, 1, -1, hit,
+            self.model, data,
+            self.emitter, self.beam_dir,
+            None,   # geomgroup — учитывать все группы
+            1,      # flg_static — включать статическую геометрию
+            -1,     # bodyexclude — никого не исключаем
+            geomid,
         )
 
-        if dist >= 0:
-            self.hit_dist = float(dist)
-            self.hit_pos[:] = hit
-        else:
-            self.hit_dist = self.max_range
-            self.hit_pos[:] = p + direction * self.max_range
-
-        return self.hit_dist
-
-    def draw(self, viewer):
-        """Рисует луч в окне viewer. Вызывайте ПОСЛЕ viewer.sync()."""
-        scn = getattr(viewer, "scn", None) or getattr(viewer, "user_scn", None)
-        if scn is None or scn.ngeom >= scn.maxgeom:
-            return
-
-        p_start = self.data.site_xpos[self.site_id]
-        p_end = self.hit_pos
-        color = self.color_hit if self.hit_dist < self.max_range else self.color_miss
-
-        g = scn.geoms[scn.ngeom]
-        mujoco.mjv_initGeom(
-            g, mujoco.mjtGeom.mjGEOM_LINE,
-            np.zeros(3), np.zeros(3), np.zeros(9), color,
+        broken = (
+            dist >= 0
+            and dist < self.beam_length - 1e-4
+            and int(geomid[0]) not in self.ignore_geom_ids
         )
-        mujoco.mjv_makeConnector(
-            g, mujoco.mjtGeom.mjGEOM_LINE, 3.0,
-            p_start[0], p_start[1], p_start[2],
-            p_end[0], p_end[1], p_end[2],
-        )
-        scn.ngeom += 1
+
+        event = None
+        if broken and not self._prev_broken:
+            gid = int(geomid[0])
+            body_id = self.model.geom_bodyid[gid]
+            body_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, body_id)
+            hit_point = self.emitter + self.beam_dir * dist
+            event = LaserEvent(sim_time, body_name or f"geom_{gid}", gid, hit_point)
+
+        self._prev_broken = broken
+        return event
+
+    @property
+    def is_broken(self) -> bool:
+        return self._prev_broken
