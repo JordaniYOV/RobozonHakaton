@@ -40,3 +40,17 @@ WARNING Thu Jul 30 16:08:06 2026: Nan, Inf or huge value in QACC at DOF 50. The 
 
 WARNING Thu Jul 30 16:08:20 2026: Nan, Inf or huge value in QACC at DOF 51. The simulation is unstable. Time = 0.0180.
 
+WARNING Fri Jul 31 11:33:03 2026: Nan, Inf or huge value in QACC at DOF 5. The simulation is unstable. Time = 0.2900.
+
+WARNING Fri Jul 31 11:33:48 2026: Nan, Inf or huge value in QACC at DOF 5. The simulation is unstable. Time = 0.2900.
+
+ERROR mjv_cameraFrustum (engine_vis_visualize.c:545) Fri Jul 31 13:06:59 2026: fixed camera id is outside valid range
+
+ERROR mjv_cameraFrustum (engine_vis_visualize.c:545) Fri Jul 31 13:20:00 2026: fixed camera id is outside valid range
+
+ERROR mjv_cameraFrustum (engine_vis_visualize.c:545) Fri Jul 31 13:21:47 2026: fixed camera id is outside valid range
+
+ERROR mjv_cameraFrustum (engine_vis_visualize.c:545) Fri Jul 31 13:26:41 2026: fixed camera id is outside valid range
+
+WARNING Fri Jul 31 15:04:34 2026: Pre-allocated visual geom buffer is full. Increase maxgeom above 100000.
+

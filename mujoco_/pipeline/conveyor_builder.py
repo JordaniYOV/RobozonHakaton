@@ -22,6 +22,7 @@ from typing import List, Tuple
 import numpy as np
 
 from config.conveyor_conf import ConveyorConfig, StlObjectSpec
+from pipeline.mesh_tools import analyze_mesh, decompose_mesh
 
 
 @dataclass
@@ -47,12 +48,13 @@ class ConveyorBuilder:
 
     def __init__(self, cfg: ConveyorConfig, origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)):
         self.cfg = cfg
-        self._stl_objects: List[StlObjectSpec] = []
         self.origin = np.array(origin, dtype=float)
         self._theta = math.radians(cfg.incline_deg)
 
         self.dividers: List[DividerSpec] = self._make_divider_specs()
         self._objects_meta: List[dict] = []
+        self._stl_objects: List[StlObjectSpec] = list(cfg.stl_objects)
+        self._collision_parts: dict[str, List[str]] = {}  # spec.name -> [пути к выпуклым кускам]
 
     # ------------------------------------------------------------------ #
     # публичный API для динамического добавления STL-моделей
@@ -60,26 +62,29 @@ class ConveyorBuilder:
     def add_stl_model(
         self,
         path: str,
-        coll_size: Tuple[float, float], 
-        scale: Tuple[float, float, float] = (0.001, 0.001, 0.001),
-        mass: float = 0.1,
+        scale=1.0,
+        mass: float | None = None,
         rgba: Tuple[float, float, float, float] = (0.75, 0.75, 0.78, 1.0),
         name: str = "",
-        collision_form: str = "", 
-        dims_mm: Tuple[float, float, float] = (100.0, 100.0, 100.0), 
+        dims_mm: Tuple[float, float, float] | None = None,
+        is_round_hint: bool | None = None,
+        material: str = "plastic",
+        density: float | None = None,
     ) -> StlObjectSpec:
         """
-        Добавляет объект на ленту, заданный STL-файлом, вместо примитивной формы.
-        Вызывать до build_xml(). Путь должен существовать на диске.
+        Добавляет объект на ленту из STL-файла. Вызывать до build_xml().
+
+        Ничего, кроме path, указывать не обязательно - габариты, масса и
+        "округлость" формы определяются автоматически из самого меша при
+        сборке сцены (см. mesh_tools.analyze_mesh). material/density влияют
+        только на оценку массы, если mass не задан явно.
         """
         if not os.path.isfile(path):
             raise FileNotFoundError(f"STL-файл не найден: {path}")
-        
-        # coll_size = tuple(x * y for x, y in zip(scale, dims_mm))
-        
-        spec = StlObjectSpec(path=path, mass=mass, rgba=rgba,
-                              name=name or f"stl_{len(self._stl_objects)}", 
-                              collision_form=collision_form, coll_size=coll_size, scale=scale)
+        spec = StlObjectSpec(path=path, scale=scale, mass=mass, rgba=rgba,
+                              name=name or f"stl_{len(self._stl_objects)}",
+                              dims_mm=dims_mm, is_round_hint=is_round_hint,
+                              material=material, density=density)
         self._stl_objects.append(spec)
         return spec
 
@@ -136,13 +141,72 @@ class ConveyorBuilder:
     # ------------------------------------------------------------------ #
     # MJCF генерация
     # ------------------------------------------------------------------ #
-    def build_xml(self) -> str:
+    def _prepare_stl_specs(self) -> None:
+        """
+        Дозаполняет dims_mm/mass/is_round_hint у STL-объектов, для которых они
+        не заданы явно, вызывая mesh_tools.analyze_mesh(). Это и даёт эффект
+        "просто загрузил модельку" - габариты и масса берутся из самого файла.
+        """
+        for spec in self._stl_objects:
+            if spec.dims_mm is not None and spec.mass is not None:
+                if spec.is_round_hint is None:
+                    spec.is_round_hint = False  # некритичная эвристика - дефолт без анализа меша
+                continue  # габариты и масса заданы явно - автоопределение не нужно
+            try:
+                props = analyze_mesh(spec.path, spec.scale_xyz(), material=spec.material, density=spec.density)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Не удалось автоматически определить свойства '{spec.name}' ({spec.path}): {exc}"
+                ) from exc
+
+            if spec.dims_mm is None:
+                spec.dims_mm = props["dims_mm"]
+            if spec.mass is None:
+                spec.mass = props["mass_kg"]
+            if spec.is_round_hint is None:
+                spec.is_round_hint = props["is_round_hint"]
+
+            if not props["is_watertight"]:
+                import warnings
+                warnings.warn(
+                    f"Меш '{spec.name}' ({spec.path}) не watertight - объём/масса "
+                    f"оценены по выпуклой оболочке (может быть завышено). Для точности "
+                    f"почини меш или укажи mass вручную."
+                )
+
+    def _prepare_collision_meshes(self) -> None:
+        """
+        Для каждого STL-объекта с use_convex_decomposition=True режет меш на
+        выпуклые куски (кэшируется на диске) - это и есть точная автоматическая
+        коллизия: загрузил файл, дальше всё происходит само.
+        """
+        for spec in self._stl_objects:
+            if not spec.use_convex_decomposition or spec.name in self._collision_parts:
+                continue
+            try:
+                parts = decompose_mesh(
+                    spec.path,
+                    max_convex_hulls=spec.max_convex_hulls,
+                    threshold=spec.decomposition_threshold,
+                )
+                self._collision_parts[spec.name] = parts
+            except RuntimeError as exc:
+                import warnings
+                warnings.warn(
+                    f"{exc}\nОбъект '{spec.name}' временно переключён на обычный "
+                    f"convex hull (spec.use_convex_decomposition=False)."
+                )
+                spec.use_convex_decomposition = False
+
+    def build_xml(self, frame_xml) -> list[str]:
+        self._prepare_stl_specs()
+        self._prepare_collision_meshes()
         parts = [
             self._header(),
             self._assets(),
             "<worldbody>",
             self._lights_and_floor(),
-            self._camera(),
+            # self._camera(),
             self._legs(),
             self._rollers(),
             self._belt(),
@@ -151,27 +215,41 @@ class ConveyorBuilder:
             self._bins(),
             # self._objects(),
             self._stl_bodies(),
+            frame_xml["frame_body"],
+            frame_xml["cameras"], 
             "</worldbody>",
             self._actuators(),
             "</mujoco>",
         ]
         return "\n".join(parts)
-
+    
     def _header(self) -> str:
         cfg = self.cfg
         return f"""<mujoco model="sorting_conveyor">
   <compiler angle="degree" autolimits="true"/>
-  <option timestep="{cfg.timestep}" gravity="{cfg.gravity[0]} {cfg.gravity[1]} {cfg.gravity[2]}"/>
+  <visual>
+    <global offwidth="1280" offheight="960"/>
+  </visual>
+  <option timestep="{cfg.timestep}" gravity="{cfg.gravity[0]} {cfg.gravity[1]} {cfg.gravity[2]}"
+           iterations="{cfg.solver_iterations}"/>
   <default>
-    <geom solref="0.02 1" solimp="0.9 0.95 0.001 0.5 2"/>
+    <geom solref="{cfg.contact_solref[0]} {cfg.contact_solref[1]}"
+          solimp="{cfg.contact_solimp[0]} {cfg.contact_solimp[1]} {cfg.contact_solimp[2]}"
+          condim="6"/>
   </default>"""
 
     def _assets(self) -> str:
-        mesh_lines = "".join(
-            f'\n    <mesh name="{spec.name}_mesh" file="{spec.path}" '
-            f'scale="{spec.scale[0]} {spec.scale[1]} {spec.scale[2]}"/>'
-            for spec in self._stl_objects
-        )
+        mesh_lines = ""
+        for spec in self._stl_objects:
+            sx, sy, sz = spec.scale_xyz()
+            scale_str = f"{sx} {sy} {sz}"
+            # визуальный меш - оригинальная геометрия, полная детализация, без коллизии
+            mesh_lines += f'\n    <mesh name="{spec.name}_visual" file="{spec.path}" scale="{scale_str}"/>'
+            # коллизионные куски - выпуклая декомпозиция (или тот же файл, если декомпозиция выключена)
+            parts_for_spec = self._collision_parts.get(spec.name, [spec.path])
+            for i, part_path in enumerate(parts_for_spec):
+                mesh_lines += (f'\n    <mesh name="{spec.name}_col{i}" file="{part_path}" '
+                               f'scale="{scale_str}"/>')
         return f"""
   <asset>
     <texture type="skybox" builtin="gradient" rgb1="0.65 0.75 0.9" rgb2="1 1 1" width="256" height="256"/>
@@ -202,26 +280,33 @@ class ConveyorBuilder:
     def _legs(self) -> str:
         """
         Опорные ножки: вертикальные цилиндры от пола (z=0) до нижней части
-        рамы конвейера в данной точке ленты. Используем geom с fromto -
-        MuJoCo сам считает длину и ориентацию по двум мировым точкам.
+        рамы конвейера в данной точке ленты. Крепятся СНАРУЖИ бортиков
+        (за пределами ширины ленты), а не внутри неё - иначе они физически
+        пересекаются с объектами в крайних рядах спавна: объект оказывается
+        внутри ножки, солвер выталкивает его с огромной силой -> объекты
+        "отскакивают" уже на первом шаге симуляции.
+
+        Используем geom с fromto - MuJoCo сам считает длину и ориентацию
+        по двум мировым точкам, поэтому ножки остаются честно вертикальными
+        даже на наклонном конвейере.
         """
         cfg = self.cfg
         if not cfg.enable_legs:
             return ""
         parts = []
-        v_edge = cfg.width / 2 - cfg.leg_inset
+        v_edge = cfg.width / 2 + cfg.rail_thickness + cfg.leg_inset
         for i, u in enumerate(self._leg_positions()):
             for side, v in (("l", v_edge), ("r", -v_edge)):
                 top = self.local_to_world(u, v, cfg.height)
                 bottom = np.array([top[0], top[1], 0.0])
                 parts.append(f"""
     <body name="leg_{i}_{side}" pos="0 0 0">
-      <geom type="cylinder" fromto="{bottom[0]:.4f} {bottom[1]:.4f} {bottom[2]:.4f}
-                                     {top[0]:.4f} {top[1]:.4f} {top[2]:.4f}"
+        <geom type="cylinder" fromto="{bottom[0]:.4f} {bottom[1]:.4f} {bottom[2]:.4f}
+                                        {top[0]:.4f} {top[1]:.4f} {top[2]:.4f}"
             size="{cfg.leg_radius:.4f}" material="leg_mat"/>
     </body>""")
         return "".join(parts)
-
+    
     def _rollers(self) -> str:
         cfg = self.cfg
         z = self.belt_top_z_local
@@ -329,28 +414,99 @@ class ConveyorBuilder:
     </body>""")
         return "".join(parts)
 
+    @staticmethod
+    def _box_diag_inertia(mass: float, dims_m: Tuple[float, float, float]) -> Tuple[float, float, float]:
+        """Инерция сплошного бокса с габаритами dims_m (Lx, Ly, Lz), как безопасное приближение."""
+        lx, ly, lz = dims_m
+        ixx = mass * (ly ** 2 + lz ** 2) / 12.0
+        iyy = mass * (lx ** 2 + lz ** 2) / 12.0
+        izz = mass * (lx ** 2 + ly ** 2) / 12.0
+        return ixx, iyy, izz
+
     def _stl_bodies(self) -> str:
-        """Спавнит объекты из STL-моделей (mesh-геометрия) следом за примитивами."""
+        """
+        Спавнит объекты из STL-моделей (mesh-геометрия) следом за примитивами.
+
+        Два источника нестабильности (NaN/Inf в QACC), которых здесь избегаем:
+          1. Перехлёст при спавне - курсор `u_cursor` продвигается по реальной
+             длине КАЖДОГО объекта (dims_mm), а не по фиксированной сетке
+             примитивов, поэтому крупный меш не влезает в соседа/бортик/лоток.
+          2. Плохая инерция от неманифолдного меша - если dims_mm заданы, задаём
+             <inertial> явно (приближение сплошным боксом) вместо того, чтобы
+             доверять автоматическому расчёту MuJoCo по convex hull меша.
+        """
         cfg = self.cfg
         if not self._stl_objects:
             return ""
-        z = self.belt_top_z_local + 0.05
-        step = 0.7
-        start_block = (cfg.n_objects + 2) // 3  # продолжаем сетку спавна после примитивов
+
+        # курсор продолжает сетку после последнего примитива, чтобы не пересечься с ней
+        n_primitive_rows = (cfg.n_objects + 2) // 3
+        u_cursor = cfg.spawn_margin + n_primitive_rows * (2 * cfg.object_size + 0.06) + cfg.spawn_gap
+
         parts = []
-        for i, spec in enumerate(self._stl_objects):
-            p = cfg.reservoir_pos
+        for spec in self._stl_objects:
+            if spec.dims_mm is not None:
+                length_m, width_m, height_m = (d / 1000.0 for d in spec.dims_mm)
+            else:
+                # нет реальных габаритов - используем размер примитива как консервативную оценку
+                length_m = width_m = height_m = cfg.object_size * 2
+
+            extra_gap = cfg.spawn_gap * (1.3 if spec.is_round_hint else 1.0)
+
+            u = u_cursor + length_m / 2
+            half = length_m / 2
+            # не даём объекту заспавниться поверх разделителя - сдвигаем за него
+            for d in self.dividers:
+                if abs(d.u0 - u) < half + cfg.divider_thickness + extra_gap:
+                    u = d.u0 + half + cfg.divider_thickness + extra_gap
+            u_cursor = u + half + extra_gap
+
+            # объект центрируется по ширине ленты - безопасно для любых габаритов до ширины ленты
+            v = 0.0
+            z = self.belt_top_z_local + height_m / 2 + 0.01
+
+            p = cfg.object_container
             rgba_str = f"{spec.rgba[0]} {spec.rgba[1]} {spec.rgba[2]} {spec.rgba[3]}"
-            coll_size = f"{spec.coll_size[0]} {spec.coll_size[1]}"
             self._objects_meta.append({"name": spec.name, "class": "stl"})
-            print(spec)
+
+            if spec.dims_mm is not None:
+                ixx, iyy, izz = self._box_diag_inertia(spec.mass, (length_m, width_m, height_m))
+                inertial = (f'<inertial pos="0 0 0" mass="{spec.mass}" '
+                            f'diaginertia="{ixx:.8f} {iyy:.8f} {izz:.8f}"/>')
+            else:
+                inertial = ""
+
+            # видимый geom - полная детализация исходного меша, коллизия выключена (contype/conaffinity=0)
+            visual_geom = (f'<geom type="mesh" mesh="{spec.name}_visual" rgba="{rgba_str}" '
+                            f'contype="0" conaffinity="0"')
+            if spec.dims_mm is None:
+                visual_geom += f' mass="{spec.mass}"'
+            visual_geom += "/>"
+
+            # коллизионные geom'ы - выпуклые куски декомпозиции, невидимые (alpha=0), но физически активные
+            n_parts = len(self._collision_parts.get(spec.name, [spec.path]))
+            collision_mass_attr = "" if spec.dims_mm is not None else f' mass="{max(spec.mass / n_parts, 1e-4)}"'
+            collision_geoms = "\n      ".join(
+                f'<geom type="mesh" mesh="{spec.name}_col{i}" rgba="0 0 0 0"{collision_mass_attr}/>'
+                for i in range(n_parts)
+            )
+
             parts.append(f"""
     <body name="{spec.name}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}">
       <joint type="free" damping="{cfg.object_angular_damping}"/>
-   
-      <geom type="mesh" mesh="{spec.name}_mesh" rgba="{rgba_str}" mass="{spec.mass}"/>
+      {inertial}
+      {visual_geom}
+      {collision_geoms}
     </body>""")
-            print(parts)
+
+        if u_cursor > cfg.length - cfg.roller_radius:
+            import warnings
+            warnings.warn(
+                f"STL-объекты (общая длина спавн-зоны {u_cursor:.2f} м) не помещаются "
+                f"до конца ленты ({cfg.length} м). Увеличь cfg.length или уменьши "
+                f"количество/размер объектов, иначе они заспавнятся за роликом."
+            )
+
         return "".join(parts)
 
     def _actuators(self) -> str:

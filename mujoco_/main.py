@@ -34,8 +34,7 @@ import numpy as np
 from config.conveyor_conf import ConveyorConfig
 from pipeline.conveyor_builder import ConveyorBuilder
 from pipeline.object_spawner import ObjectSpawner
-
-
+from pipeline.scanning_frame import ScanningFrameBuilder, ScanningFrame
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(BASE_DIR, "mujoco_/config")
@@ -49,50 +48,59 @@ def load_configs():
 
 class BeltController:
     """
-    Эмулирует физику ленты: любое тело, касающееся geom'а ленты, получает
-    скорость вдоль направления её движения. Компонента скорости, ортогональная
-    ленте (например, вертикальные подскоки от гравитации/столкновений),
-    не трогается - это сохраняет реалистичное поведение при столкновениях
-    с разделителями и другими объектами.
-
-    Угловая скорость гасится, пока объект касается ленты (freeze_rotation_on_belt) -
-    без этого объекты (особенно цилиндры/сферы) раскручиваются от любого
-    несимметричного удара при падении и катятся бесконечно, т.к. трение
-    качения у контакта очень маленькое по умолчанию в физике контактов.
+    Эмулирует физику ленты: любое тело, касающееся geom'а ленты, толкается
+    к скорости ленты СИЛОЙ (через data.xfrc_applied), а не прямой перезаписью
+    qvel. Это принципиально важно: если задавать скорость напрямую (как было
+    в первой версии), объект каждый шаг получает мгновенный скачок скорости -
+    для контактного солвера это выглядит как микро-удар, и он отвечает
+    отскоком; в контакте это накапливается и превращается в заметные прыжки.
+    Приложенная сила даёт то же самое поведение (объект едет со скоростью
+    ленты), но гладко, без скачков, поэтому объект просто едет по ленте.
+ 
+    Аналогично вращение не обнуляется мгновенно, а гасится вязким
+    демпфирующим моментом (belt_rotation_damping) - по той же причине.
     """
-
+ 
     def __init__(self, model: mujoco.MjModel, belt_direction: np.ndarray, belt_speed: float,
-                 freeze_rotation: bool = True):
+                 drag_kp: float = 15.0, freeze_rotation: bool = True, rotation_damping: float = 0.02):
         self.model = model
         self.belt_geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "belt_geom")
         self.belt_dir = belt_direction
         self.belt_speed = belt_speed
+        self.drag_kp = drag_kp
         self.freeze_rotation = freeze_rotation
-
+        self.rotation_damping = rotation_damping
+ 
     def step(self, data: mujoco.MjData) -> None:
+        # сбрасываем силы с прошлого шага - иначе они будут действовать вечно
+        # на тела, которые уже покинули ленту
+        data.xfrc_applied[:, :] = 0.0
+ 
         for i in range(data.ncon):
             c = data.contact[i]
             if c.geom1 != self.belt_geom_id and c.geom2 != self.belt_geom_id:
                 continue
-
+ 
             other_geom = c.geom2 if c.geom1 == self.belt_geom_id else c.geom1
             body_id = self.model.geom_bodyid[other_geom]
-
+ 
             jnt_adr = self.model.body_jntadr[body_id]
             if jnt_adr < 0:
                 continue  # статичное тело (пол, лоток и т.п.) - пропускаем
             if self.model.jnt_type[jnt_adr] != mujoco.mjtJoint.mjJNT_FREE:
                 continue  # двигаем только свободные тела (объекты на ленте)
-
+ 
             dof_adr = self.model.body_dofadr[body_id]
-
-            v = data.qvel[dof_adr:dof_adr + 3].copy()
-            v_along_belt = np.dot(v, self.belt_dir) * self.belt_dir
-            v_perp = v - v_along_belt
-            data.qvel[dof_adr:dof_adr + 3] = v_perp + self.belt_speed * self.belt_dir
-
+            mass = self.model.body_mass[body_id]
+ 
+            v = data.qvel[dof_adr:dof_adr + 3]
+            v_along_belt = float(np.dot(v, self.belt_dir))
+            accel = self.drag_kp * (self.belt_speed - v_along_belt)
+            data.xfrc_applied[body_id, 0:3] += mass * accel * self.belt_dir
+ 
             if self.freeze_rotation:
-                data.qvel[dof_adr + 3:dof_adr + 6] = 0.0
+                omega = data.qvel[dof_adr + 3:dof_adr + 6]
+                data.xfrc_applied[body_id, 3:6] += -self.rotation_damping * omega
 
 
 class DividerController:
@@ -126,30 +134,34 @@ class DividerController:
 
 def build_model(objects_cfg, cfg: ConveyorConfig):
     builder = ConveyorBuilder(cfg)
+    frame_builder = ScanningFrameBuilder(position=(3.0, 0.0, 0.0), width=0.7, height=0.8, depth=0.7, tube_size=0.02)
     active_objects = [o for o in objects_cfg if o.get("enabled", True)]
     for i, obj_cfg in enumerate(active_objects) or []:
         builder.add_stl_model(path=obj_cfg["mesh_path"], 
-                              scale=(obj_cfg["mesh_scale"],) * 3, 
+                              scale=obj_cfg["mesh_scale"], 
                               mass=obj_cfg["mass_kg"], 
                               rgba=obj_cfg["color_rgba"], 
-                              name=obj_cfg["name"], 
-                              collision_form=obj_cfg["collision_form"], 
+                              name=obj_cfg["name"],  
                               dims_mm=obj_cfg["dims_mm"], 
-                              coll_size=obj_cfg["coll_size"]
         )
 
-    xml = builder.build_xml()
+    frame_xml = frame_builder.build_xml()
+
+    xml = builder.build_xml(frame_xml)
+
     model = mujoco.MjModel.from_xml_string(xml)
     data = mujoco.MjData(model)
-    return model, data, builder
+    return model, data, builder, frame_builder
 
 
 def run(objects_cfg, cfg: ConveyorConfig, mode: str = "viewer", duration: float = 30.0,
         video_path: str = "conveyor.mp4"):
-    model, data, builder = build_model(objects_cfg=objects_cfg, cfg=cfg)
+    model, data, builder, frame_builder = build_model(objects_cfg=objects_cfg, cfg=cfg)
 
     belt_ctrl = BeltController(model, builder.belt_direction, cfg.belt_speed,
-                                freeze_rotation=cfg.freeze_rotation_on_belt)
+                                drag_kp=cfg.belt_drag_kp,
+                                freeze_rotation=cfg.freeze_rotation_on_belt,
+                                rotation_damping=cfg.belt_rotation_damping)
     div_ctrl = DividerController(model, builder)
 
     # постоянное вращение роликов - чисто визуальный эффект, синхронный со скоростью ленты
@@ -160,21 +172,23 @@ def run(objects_cfg, cfg: ConveyorConfig, mode: str = "viewer", duration: float 
     objects_names=[o["name"] for o in objects_cfg]
 
     if mode == "viewer":
-        _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names)
+        _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names, frame_builder)
     elif mode == "video":
         _run_offscreen(model, data, belt_ctrl, div_ctrl, duration, video_path)
     else:
         raise ValueError(f"Неизвестный режим: {mode}")
 
 
-def _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names):
+def _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names, frame_builder):
     import mujoco.viewer
     
     spawner = ObjectSpawner(
         model, data, object_names=objects_names, 
-        spawn_pos=(0.2, 0.0, 0.5), 
-        interval=1,
+        spawn_pos=(0.2, 0.0, 0.8), 
+        interval=1.2,
     )
+
+    frame = ScanningFrame(model, data, frame_builder)
 
     with mujoco.viewer.launch_passive(model, data) as viewer:
         while viewer.is_running():
@@ -187,6 +201,8 @@ def _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names):
             mujoco.mj_step(model, data)
             belt_ctrl.step(data)
             div_ctrl.step(data, model.opt.timestep)
+
+            frame.draw_lasers(viewer)
 
             viewer.sync()
 
