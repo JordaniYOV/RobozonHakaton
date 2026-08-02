@@ -1,0 +1,8 @@
+mujoco>=3.0.0
+numpy>=1.24.0
+imageio>=2.9.0
+imageio-ffmpeg>=0.4.0
+pyyaml>=6.0
+matplotlib>=3.7.0
+trimesh>=3.24.0
+stl>=3.5.0

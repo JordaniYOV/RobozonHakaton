@@ -257,6 +257,7 @@ class ConveyorBuilder:
             "<worldbody>",
             self._lights_and_floor(),
             self.crate_conveyers(),
+            self._sorting_bins(self.conveyers_configs[0], self.conveyers_configs[0]["name"]),
             self._stl_bodies(),
             frame_xml["frame_body"],
             frame_xml["cameras"],
@@ -403,6 +404,36 @@ class ConveyorBuilder:
     <body name="{d.name}" mocap="true" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}" euler="0 {conv["incline_deg"]} {turn}">
       <geom type="box" size="{conv["divider_thickness"] / 2:.4f} {conv["width"] / 2:.4f} {conv["divider_height"] / 2:.4f}"
             material="belt_mat"/>
+    </body>""")
+        return "".join(parts)
+    
+    def _sorting_bins(self, conv: dict, conv_name: str) -> str:
+        """
+        Два лотка для сортировки: левый (круглые) и правый (не-круглые).
+        Расположены в конце ленты, за точкой сброса.
+        """
+        sort_u = conv["length"] + 0.2 # точка сброса
+        bin_z = 0.05                    # пол бина на высоте 5 см
+        bin_w = 0.4                     # ширина бина
+        bin_d = 0.6                     # глубина бина
+        bin_h = 0.10                    # высота стенок
+        wall_t = 0.01                   # толщина стенок
+
+        parts = []
+        for side, sign, label in (("left", 1.0, "round"), ("right", -1.0, "notround")):
+            # Центр бина: смещён в сторону от конвейера
+            v_offset = sign * (conv["width"] / 2 + bin_w / 2 + 0.15)
+            center = self.local_to_world(sort_u, v_offset, bin_z, conv=conv)
+
+            # Пол бина
+            parts.append(f"""
+    <body name="{conv_name}_bin_{label}" pos="{center[0]:.4f} {center[1]:.4f} {center[2]:.4f}" euler="0 {conv.get('incline_deg',0)} {conv.get('turn_deg',0)}">
+      <geom type="box" size="{bin_d/2:.4f} {bin_w/2:.4f} {0.005:.4f}" rgba="0.2 0.2 0.25 1"/>
+      <!-- Стенки бина -->
+      <geom type="box" size="{bin_d/2:.4f} {wall_t/2:.4f} {bin_h/2:.4f}" pos="0 {bin_w/2+wall_t/2:.4f} {bin_h/2:.4f}" rgba="0.25 0.25 0.3 1"/>
+      <geom type="box" size="{bin_d/2:.4f} {wall_t/2:.4f} {bin_h/2:.4f}" pos="0 {-bin_w/2-wall_t/2:.4f} {bin_h/2:.4f}" rgba="0.25 0.25 0.3 1"/>
+      <geom type="box" size="{wall_t/2:.4f} {bin_w/2:.4f} {bin_h/2:.4f}" pos="{bin_d/2+wall_t/2:.4f} 0 {bin_h/2:.4f}" rgba="0.25 0.25 0.3 1"/>
+      <geom type="box" size="{wall_t/2:.4f} {bin_w/2:.4f} {bin_h/2:.4f}" pos="{-bin_d/2-wall_t/2:.4f} 0 {bin_h/2:.4f}" rgba="0.25 0.25 0.3 1"/>
     </body>""")
         return "".join(parts)
 

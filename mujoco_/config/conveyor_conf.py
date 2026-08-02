@@ -107,64 +107,33 @@ class ConveyorConfig:
             "divider_drop_height": 0.05,
             "divider_drop_duration": 0.3
         }, 
-        {
-            "name": "left_way", 
-            "pos": [2.35, 0.25, 0.0],
-            "turn_deg": 90.0,
-            "length": 0.5,
-            "width": 0.5,
-            "belt_thickness": 0.08,
-            "incline_deg": 20.0,
-            "height": 0.1,
-            "roller_radius": 0.02,  # обратите внимание: опечатка в "raduis" -> должно быть "radius"
-            "enable_legs": True,
-            "leg_radius": 0.02,     # и здесь тоже опечатка
-            "leg_spacing": 1.0,
-            "leg_inset": 0.03,
-            "leg_margin": 0.15,
-            "enable_rails": True,
-            "rail_height": 0.06,
-            "rail_thickness": 0.01,
-            "enable_dividers": True,
-            "divider_spacing": 0.7,
-            "divider_height": 0.08,
-            "divider_thickness": 0.01,
-            "divider_loop": True,
-            "divider_drop_height": 0.05,
-            "divider_drop_duration": 0.3
-        }
+        # {
+        #     "name": "left_way", 
+        #     "pos": [2.35, 0.25, 0.0],
+        #     "turn_deg": 90.0,
+        #     "length": 0.5,
+        #     "width": 0.5,
+        #     "belt_thickness": 0.08,
+        #     "incline_deg": 20.0,
+        #     "height": 0.1,
+        #     "roller_radius": 0.02,  # обратите внимание: опечатка в "raduis" -> должно быть "radius"
+        #     "enable_legs": True,
+        #     "leg_radius": 0.02,     # и здесь тоже опечатка
+        #     "leg_spacing": 1.0,
+        #     "leg_inset": 0.03,
+        #     "leg_margin": 0.15,
+        #     "enable_rails": True,
+        #     "rail_height": 0.06,
+        #     "rail_thickness": 0.01,
+        #     "enable_dividers": True,
+        #     "divider_spacing": 0.7,
+        #     "divider_height": 0.08,
+        #     "divider_thickness": 0.01,
+        #     "divider_loop": True,
+        #     "divider_drop_height": 0.05,
+        #     "divider_drop_duration": 0.3
+        # }
     ])
-
-    # # --- Геометрия конвейера ---
-    # length: float = 3.0            # длина ленты, м
-    # width: float = 0.5             # ширина ленты, м (дефолт 50 см)
-    # belt_thickness: float = 0.01   # толщина ленты, м
-    # incline_deg: float = 0.0       # угол наклона конвейера, градусы (0 = горизонтально)
-    # height: float = 0.15           # высота верхней плоскости ленты над полом, м
-
-    # # --- Ролики ---
-    # roller_radius: float = 0.02    # радиус роликов на концах ленты, м
-
-    # # --- Ножки (опорные стойки рамы) ---
-    # enable_legs: bool = True
-    # leg_radius: float = 0.02       # радиус ножки, м
-    # leg_spacing: float = 1.0       # расстояние между парами ножек вдоль ленты, м
-    # leg_inset: float = 0.03        # отступ ножки от края ленты внутрь, м
-    # leg_margin: float = 0.15       # отступ первой/последней ножки от концов ленты, м
-
-    # # --- Бортики (side rails) ---
-    # enable_rails: bool = True
-    # rail_height: float = 0.06      # высота бортика над лентой, м
-    # rail_thickness: float = 0.01   # толщина бортика, м
-
-    # # --- Разделители (flights/dividers) ---
-    # enable_dividers: bool = True
-    # divider_spacing: float = 0.7   # расстояние между разделителями, м
-    # divider_height: float = 0.08   # высота разделителя над лентой, м
-    # divider_thickness: float = 0.01
-    # divider_loop: bool = True          # разделители возвращаются к началу после конца ленты
-    # divider_drop_height: float = 0.01  # на сколько выше ленты разделитель появляется при возврате, м
-    # divider_drop_duration: float = 0.001  # время плавного опускания на своё место, с
 
     debug_show_collision_geoms: float = False
 

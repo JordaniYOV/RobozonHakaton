@@ -56,6 +56,7 @@ from pipeline.conveyor_builder import ConveyorBuilder
 from pipeline.object_spawner import ObjectSpawner
 from pipeline.scanning_frame import ScanningFrameBuilder, ScanningFrame
 from pipeline.shape_detector import ShapeDetector, ShapeVerdict
+from pipeline.sort_controller import SortController
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_DIR = os.path.join(BASE_DIR, "mujoco_/config")
@@ -238,17 +239,23 @@ def _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names, 
         model, data, object_names=objects_names,
         belt_top_z=belt_top_z,
         spawn_xy=spawn_xy,
-        drop_height=0.1,
-        interval=2,
+        drop_height=0.02,
+        interval=spawn_interval,
     )
 
     frame = ScanningFrame(model, data, frame_builder)
     detector = ShapeDetector(model, data, frame, debug=True)
+    
+    # Точка сброса: за рамкой (рамка на u≈1.0, сброс на u≈2.2)
+    sort_u = main_conv["length"] - 0.5
+    sort_ctrl = SortController(model, builder, sort_u=2.2)
 
     with mujoco.viewer.launch_passive(model, data) as viewer:
+        # Захват фона (пустая лента)
         detector.capture_background("cam_top")
         detector.capture_background("cam_front")
         detector.capture_background("cam_side")
+
         while viewer.is_running():
             step_start = time.time()
            
@@ -259,20 +266,19 @@ def _run_interactive(model, data, belt_ctrl, div_ctrl, duration, objects_names, 
             spawned = spawner.step(data.time)
             if spawned:
                 print(f"[{data.time:.2f}s] Spawn: {spawned}")
+
+            # Детекция формы для ВСЕХ объектов под рамкой
+            for name in objects_names:
+                if frame.is_object_in_frame(name):
+                    v = detector.has_round_cross_section(name)
+                    if v:
+                        sort_ctrl.record_verdict(name, v.is_round)
             
-            if frame.is_object_in_frame(f"{spawned}"):
-                v = detector.has_round_cross_section(f"{spawned}")
-        
-                if v.is_round:
-                    print(f"✓ Есть круглое сечение! (камера: {v.method}, circ={v.circularity:.2f})")
-                else:
-                    print(f"✗ Нет круглых сечений (лучшая circ={v.circularity:.2f})")
-                
-                # Посмотреть детали по каждой камере:
-                for cam, r in v.all_verdicts.items():
-                    print(f"  {cam}: round={r['is_round']}, circ={r.get('circularity', 0):.2f}")
+            # Сортировка (толчок в сторону)
+            sort_ctrl.step(data)
 
             viewer.sync()
+
             elapsed = time.time() - step_start
             sleep_time = model.opt.timestep - elapsed
             if sleep_time > 0:

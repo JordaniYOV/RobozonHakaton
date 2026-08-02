@@ -1,3 +1,30 @@
+# Virtual environments
 .venv_bds
 .venv_mjc
-debug_images
+venv/
+env/
+
+# BlenderProc cache
+blender_proc_*/
+
+# Dataset
+blender_/dataset/
+blender_/output/
+
+# Generated files
+conveyor.mp4
+*.log
+
+# Debug
+debug_images/
+
+# Blender
+blender_/models/*.bak
+blender_/models/.*.tmp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+*.ipynb_checkpoints/
