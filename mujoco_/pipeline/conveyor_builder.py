@@ -1,23 +1,40 @@
 """
 pipeline/conveyor_builder.py
 
-Универсальный строитель конвейерных лент MuJoCo (MJCF) произвольной длины,
-ширины и угла наклона, с роликами, ножками, бортиками, разделителями
-(flights) и лотками сортировки. Поддерживает объекты как из примитивов,
-так и из произвольных STL-моделей.
+Универсальный строитель конвейерных лент MuJoCo (MJCF). Строит НЕСКОЛЬКО
+независимых конвейеров из cfg.conveyers_configs (список словарей) - каждый
+со своими длиной/шириной/углом наклона/положением в мире.
 
-Физика ленты реализована по "варианту 1" (см. main.py):
-лента - это статичная геометрия, а движение объектов эмулируется прямым
-заданием скорости в контроллере во время симуляции. Разделители - это
-независимые mocap-тела, которые двигаются вдоль конвейера и зацикливаются
-в конце ленты, как настоящие "flights" на реальном сортировочном конвейере.
+--- Поворот конвейера влево/вправо (turn_deg) ---
+Добавлено новое необязательное поле конфига КАЖДОГО конвейера: "turn_deg".
+incline_deg - это наклон вверх/вниз (вращение вокруг горизонтальной оси Y).
+turn_deg - это поворот влево/вправо (вращение вокруг ВЕРТИКАЛЬНОЙ оси Z) -
+конвейер остаётся прямым, но целиком разворачивается в горизонтальной
+плоскости на нужный угол. Оба поля можно комбинировать (наклонный конвейер,
+дополнительно развёрнутый в сторону). Не указан - по умолчанию 0 (прямо
+вперёд), полностью обратная совместимость со старыми конфигами.
+
+Пример: конвейер, который выходит из conv_main и поворачивает на 90° влево:
+
+    conveyers_configs = [
+        {"name": "conv_main", "pos": (0.0, 0.0, 0.0), "incline_deg": 0.0,
+         "turn_deg": 0.0, "length": 3.0, ...},
+        {"name": "conv_turn", "pos": (3.0, 0.0, 0.0), "incline_deg": 0.0,
+         "turn_deg": 90.0, "length": 2.0, ...},
+    ]
+
+"pos" второго конвейера - это точка СТЫКА (где заканчивается первый и
+начинается второй) в мировых координатах; сам поворот применяется уже
+ПОСЛЕ размещения в этой точке, поэтому второй конвейер разворачивается
+вокруг своего собственного начала (u=0), а не вокруг мировго origin.
 """
 from __future__ import annotations
 
 import math
 import os
 from dataclasses import dataclass
-from typing import List, Tuple
+import random
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -27,38 +44,41 @@ from pipeline.mesh_tools import analyze_mesh, decompose_mesh
 
 @dataclass
 class DividerSpec:
-    name: str
-    u0: float  # начальная позиция вдоль ленты в локальных координатах, м
+    name: str        # уникальное имя тела разделителя (уже с префиксом конвейера)
+    u0: float         # начальная позиция вдоль ЭТОГО конвейера, м
+    conv_name: str    # к какому конвейеру относится
 
 
 class ConveyorBuilder:
     """
-    Строит MJCF-сцену конвейера по ConveyorConfig.
-
-    Локальная система координат конвейера:
-        u - вдоль направления движения ленты (0 = начало, length = конец)
-        v - поперёк ленты (ширина), 0 = центр
-        w - высота над плоскостью пола конвейера (0 = пол под конвейером)
-
-    Всё, что относится к конвейеру (ролики, лента, ножки, бортики,
-    разделители), размещается через local_to_world(), поэтому угол наклона
-    (incline_deg) достаточно поменять в конфиге - вся геометрия и физика
-    пересчитаются автоматически.
+    Строит MJCF-сцену из ОДНОГО ИЛИ НЕСКОЛЬКИХ конвейеров по ConveyorConfig.
     """
 
     def __init__(self, cfg: ConveyorConfig, origin: Tuple[float, float, float] = (0.0, 0.0, 0.0)):
         self.cfg = cfg
+        self.conveyers_configs = cfg.conveyers_configs
         self.origin = np.array(origin, dtype=float)
-        self._theta = math.radians(cfg.incline_deg)
+
+        self._theta = math.radians(self.conveyers_configs[0].get("incline_deg", 0.0))
+        # yaw ("поворот влево/вправо") конвейера [0] по умолчанию - для
+        # обратной совместимости с belt_direction/local_to_world без conv=
+        self._theta_yaw = math.radians(self.conveyers_configs[0].get("turn_deg", 0.0))
+
+        self._conv_names: List[str] = [
+            conv.get("name", f"conv_{i}") for i, conv in enumerate(self.conveyers_configs)
+        ]
+        if len(set(self._conv_names)) != len(self._conv_names):
+            raise ValueError(
+                f"Имена конвейеров должны быть уникальны (conv['name']), получено: {self._conv_names}"
+            )
 
         self.dividers: List[DividerSpec] = self._make_divider_specs()
         self._objects_meta: List[dict] = []
         self._stl_objects: List[StlObjectSpec] = list(cfg.stl_objects)
-        self._collision_parts: dict[str, List[str]] = {}  # spec.name -> [пути к выпуклым кускам]
+        self._collision_parts: dict[str, List[str]] = {}
+        self.conv_by_name: Dict[str, dict] = dict(zip(self._conv_names, self.conveyers_configs))
+        self._rng = random.Random(cfg.spawn_seed)
 
-    # ------------------------------------------------------------------ #
-    # публичный API для динамического добавления STL-моделей
-    # ------------------------------------------------------------------ #
     def add_stl_model(
         self,
         path: str,
@@ -71,14 +91,6 @@ class ConveyorBuilder:
         material: str = "plastic",
         density: float | None = None,
     ) -> StlObjectSpec:
-        """
-        Добавляет объект на ленту из STL-файла. Вызывать до build_xml().
-
-        Ничего, кроме path, указывать не обязательно - габариты, масса и
-        "округлость" формы определяются автоматически из самого меша при
-        сборке сцены (см. mesh_tools.analyze_mesh). material/density влияют
-        только на оценку массы, если mass не задан явно.
-        """
         if not os.path.isfile(path):
             raise FileNotFoundError(f"STL-файл не найден: {path}")
         spec = StlObjectSpec(path=path, scale=scale, mass=mass, rgba=rgba,
@@ -88,70 +100,113 @@ class ConveyorBuilder:
         self._stl_objects.append(spec)
         return spec
 
-    # ------------------------------------------------------------------ #
-    # геометрия / трансформации
-    # ------------------------------------------------------------------ #
-    def local_to_world(self, u: float, v: float, w: float) -> np.ndarray:
-        """Переводит локальные координаты конвейера (u, v, w) в мировые (x, y, z)."""
-        c, s = math.cos(self._theta), math.sin(self._theta)
-        x = u * c + w * s
-        y = v
-        z = -u * s + w * c
-        return self.origin + np.array([x, y, z])
+    def _random_tilt_euler(self) -> str:
+        d = self.cfg.spawn_tilt_deg
+        if d <= 0:
+            return "0 0 0"
+        rx = self._rng.uniform(-d, d)
+        ry = self._rng.uniform(-d, d)
+        rz = self._rng.uniform(0, 360)
+        return f"{rx:.2f} {ry:.2f} {rz:.2f}"
+
+    def _origin_pitch_yaw(self, conv: Optional[dict]) -> Tuple[np.ndarray, float, float]:
+        """
+        Возвращает (origin, theta_pitch, theta_yaw) для данного конвейера.
+        theta_pitch - наклон вверх/вниз (incline_deg, вращение вокруг Y).
+        theta_yaw   - поворот влево/вправо (turn_deg, вращение вокруг
+                      вертикальной оси Z) - конвейер разворачивается в
+                      горизонтальной плоскости, оставаясь прямым.
+        conv=None -> преобразование "по умолчанию" (conveyers_configs[0]).
+        """
+        if conv is None:
+            return self.origin, self._theta, self._theta_yaw
+        pos = conv.get("pos", (0.0, 0.0, 0.0))
+        origin = self.origin + np.array(pos, dtype=float)
+        theta_pitch = math.radians(conv.get("incline_deg", 0.0))
+        theta_yaw = math.radians(conv.get("turn_deg", 0.0))
+        return origin, theta_pitch, theta_yaw
+
+    def local_to_world(self, u: float, v: float, w: float, conv: Optional[dict] = None) -> np.ndarray:
+        """
+        Переводит локальные координаты (u, v, w) КОНКРЕТНОГО конвейера в
+        мировые (x, y, z). Сначала применяется наклон (pitch, вокруг Y -
+        u/w вращаются, v не трогается), затем поворот (yaw, вокруг Z -
+        получившиеся x/y вращаются, высота не трогается). Порядок совпадает
+        с порядком, в котором MuJoCo применяет euler="0 incline_deg turn_deg"
+        (интринсик X,Y,Z по умолчанию) к самим телам ленты/бортиков/
+        разделителей - поэтому позиции тел и их ориентация всегда согласованы.
+        """
+        origin, theta_p, theta_y = self._origin_pitch_yaw(conv)
+        cp, sp = math.cos(theta_p), math.sin(theta_p)
+        x1 = u * cp + w * sp
+        y1 = v
+        z1 = -u * sp + w * cp
+        cy, sy = math.cos(theta_y), math.sin(theta_y)
+        x2 = x1 * cy - y1 * sy
+        y2 = x1 * sy + y1 * cy
+        return origin + np.array([x2, y2, z1])
+
+    def world_to_local(self, world_pos, conv: Optional[dict] = None) -> np.ndarray:
+        """Обратное преобразование: сначала отменяем yaw, потом pitch."""
+        origin, theta_p, theta_y = self._origin_pitch_yaw(conv)
+        p = np.asarray(world_pos, dtype=float) - origin
+        cy, sy = math.cos(theta_y), math.sin(theta_y)
+        x1 = p[0] * cy + p[1] * sy
+        y1 = -p[0] * sy + p[1] * cy
+        z1 = p[2]
+        cp, sp = math.cos(theta_p), math.sin(theta_p)
+        u = x1 * cp - z1 * sp
+        v = y1
+        w = x1 * sp + z1 * cp
+        return np.array([u, v, w])
 
     @property
     def belt_direction(self) -> np.ndarray:
-        """Единичный вектор направления движения ленты в мировых координатах."""
-        c, s = math.cos(self._theta), math.sin(self._theta)
-        d = np.array([c, 0.0, -s])
+        """Единичный вектор направления движения конвейера [0] (pitch + yaw)."""
+        cp, sp = math.cos(self._theta), math.sin(self._theta)
+        x1, y1, z1 = cp, 0.0, -sp  # направление вдоль +u после наклона
+        cy, sy = math.cos(self._theta_yaw), math.sin(self._theta_yaw)
+        d = np.array([x1 * cy - y1 * sy, x1 * sy + y1 * cy, z1])
         return d / np.linalg.norm(d)
 
-    @property
-    def belt_top_z_local(self) -> float:
-        """Локальная высота верхней плоскости ленты (координата w)."""
-        return self.cfg.height + self.cfg.belt_thickness / 2.0
+    def belt_top_z_local(self, cfg: dict) -> float:
+        return cfg["height"] + cfg["belt_thickness"] / 2.0
 
     def _make_divider_specs(self) -> List[DividerSpec]:
-        if not self.cfg.enable_dividers:
-            return []
-        specs = []
-        margin = self.cfg.roller_radius + 0.02
-        u = self.cfg.divider_spacing
-        idx = 0
-        while u < self.cfg.length - margin:
-            specs.append(DividerSpec(name=f"divider_{idx}", u0=u))
-            u += self.cfg.divider_spacing
-            idx += 1
+        specs: List[DividerSpec] = []
+        for conv, conv_name in zip(self.conveyers_configs, self._conv_names):
+            if not conv.get("enable_dividers", False):
+                continue
+            margin = conv["roller_radius"] + 0.02
+            u = conv["divider_spacing"]
+            idx = 0
+            while u < conv["length"] - margin:
+                specs.append(DividerSpec(name=f"{conv_name}_divider_{idx}", u0=u, conv_name=conv_name))
+                u += conv["divider_spacing"]
+                idx += 1
         return specs
 
-    def _leg_positions(self) -> List[float]:
-        """u-координаты пар ножек вдоль ленты."""
-        cfg = self.cfg
-        if not cfg.enable_legs:
+    def dividers_for(self, conv_name: str) -> List[DividerSpec]:
+        return [d for d in self.dividers if d.conv_name == conv_name]
+
+    def _leg_positions(self, cfg: dict) -> List[float]:
+        if not cfg.get("enable_legs", False):
             return []
-        u_positions = [cfg.leg_margin]
-        u = cfg.leg_margin + cfg.leg_spacing
-        while u < cfg.length - cfg.leg_margin:
+        u_positions = [cfg["leg_margin"]]
+        u = cfg["leg_margin"] + cfg["leg_spacing"]
+        while u < cfg["length"] - cfg["leg_margin"]:
             u_positions.append(u)
-            u += cfg.leg_spacing
-        if u_positions[-1] < cfg.length - cfg.leg_margin - 1e-6:
-            u_positions.append(cfg.length - cfg.leg_margin)
+            u += cfg["leg_spacing"]
+        if u_positions[-1] < cfg["length"] - cfg["leg_margin"] - 1e-6:
+            u_positions.append(cfg["length"] - cfg["leg_margin"])
         return u_positions
 
-    # ------------------------------------------------------------------ #
-    # MJCF генерация
-    # ------------------------------------------------------------------ #
     def _prepare_stl_specs(self) -> None:
-        """
-        Дозаполняет dims_mm/mass/is_round_hint у STL-объектов, для которых они
-        не заданы явно, вызывая mesh_tools.analyze_mesh(). Это и даёт эффект
-        "просто загрузил модельку" - габариты и масса берутся из самого файла.
-        """
         for spec in self._stl_objects:
             if spec.dims_mm is not None and spec.mass is not None:
                 if spec.is_round_hint is None:
-                    spec.is_round_hint = False  # некритичная эвристика - дефолт без анализа меша
-                continue  # габариты и масса заданы явно - автоопределение не нужно
+                    spec.is_round_hint = False
+                continue
             try:
                 props = analyze_mesh(spec.path, spec.scale_xyz(), material=spec.material, density=spec.density)
             except RuntimeError as exc:
@@ -175,11 +230,6 @@ class ConveyorBuilder:
                 )
 
     def _prepare_collision_meshes(self) -> None:
-        """
-        Для каждого STL-объекта с use_convex_decomposition=True режет меш на
-        выпуклые куски (кэшируется на диске) - это и есть точная автоматическая
-        коллизия: загрузил файл, дальше всё происходит само.
-        """
         for spec in self._stl_objects:
             if not spec.use_convex_decomposition or spec.name in self._collision_parts:
                 continue
@@ -198,7 +248,7 @@ class ConveyorBuilder:
                 )
                 spec.use_convex_decomposition = False
 
-    def build_xml(self, frame_xml) -> list[str]:
+    def build_xml(self, frame_xml) -> str:
         self._prepare_stl_specs()
         self._prepare_collision_meshes()
         parts = [
@@ -206,23 +256,16 @@ class ConveyorBuilder:
             self._assets(),
             "<worldbody>",
             self._lights_and_floor(),
-            # self._camera(),
-            self._legs(),
-            self._rollers(),
-            self._belt(),
-            self._side_rails(),
-            self._dividers_xml(),
-            self._bins(),
-            # self._objects(),
+            self.crate_conveyers(),
             self._stl_bodies(),
             frame_xml["frame_body"],
-            frame_xml["cameras"], 
+            frame_xml["cameras"],
             "</worldbody>",
             self._actuators(),
             "</mujoco>",
         ]
         return "\n".join(parts)
-    
+
     def _header(self) -> str:
         cfg = self.cfg
         return f"""<mujoco model="sorting_conveyor">
@@ -235,6 +278,7 @@ class ConveyorBuilder:
   <default>
     <geom solref="{cfg.contact_solref[0]} {cfg.contact_solref[1]}"
           solimp="{cfg.contact_solimp[0]} {cfg.contact_solimp[1]} {cfg.contact_solimp[2]}"
+          friction="{cfg.belt_friction[0]} {cfg.belt_friction[1]} {cfg.belt_friction[2]}"
           condim="6"/>
   </default>"""
 
@@ -243,9 +287,7 @@ class ConveyorBuilder:
         for spec in self._stl_objects:
             sx, sy, sz = spec.scale_xyz()
             scale_str = f"{sx} {sy} {sz}"
-            # визуальный меш - оригинальная геометрия, полная детализация, без коллизии
             mesh_lines += f'\n    <mesh name="{spec.name}_visual" file="{spec.path}" scale="{scale_str}"/>'
-            # коллизионные куски - выпуклая декомпозиция (или тот же файл, если декомпозиция выключена)
             parts_for_spec = self._collision_parts.get(spec.name, [spec.path])
             for i, part_path in enumerate(parts_for_spec):
                 mesh_lines += (f'\n    <mesh name="{spec.name}_col{i}" file="{part_path}" '
@@ -268,155 +310,117 @@ class ConveyorBuilder:
         return """
     <light name="top_light" pos="0 0 3" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
     <light name="side_light" pos="2 -2 2" dir="-1 1 -1" diffuse="0.4 0.4 0.4"/>
-    <geom name="floor" type="plane" size="5 5 0.1" material="floor_mat" pos="0 0 0"/>"""
+    <geom name="floor" type="plane" size="5 3 0.1" material="floor_mat" pos="0 0 0"/>"""
 
-    def _camera(self) -> str:
-        cfg = self.cfg
-        mid = self.local_to_world(cfg.length / 2, 0, self.belt_top_z_local)
-        return f"""
-    <camera name="conveyor_cam" pos="{mid[0]:.4f} {mid[1] - cfg.cam_distance * 2:.4f} {mid[2] + 1.4:.4f}"
-            xyaxes="1 0 0 0 0.45 0.9"/>"""
-
-    def _legs(self) -> str:
-        """
-        Опорные ножки: вертикальные цилиндры от пола (z=0) до нижней части
-        рамы конвейера в данной точке ленты. Крепятся СНАРУЖИ бортиков
-        (за пределами ширины ленты), а не внутри неё - иначе они физически
-        пересекаются с объектами в крайних рядах спавна: объект оказывается
-        внутри ножки, солвер выталкивает его с огромной силой -> объекты
-        "отскакивают" уже на первом шаге симуляции.
-
-        Используем geom с fromto - MuJoCo сам считает длину и ориентацию
-        по двум мировым точкам, поэтому ножки остаются честно вертикальными
-        даже на наклонном конвейере.
-        """
-        cfg = self.cfg
-        if not cfg.enable_legs:
+    def _legs(self, conv: dict, conv_name: str) -> str:
+        if not conv.get("enable_legs", False):
             return ""
         parts = []
-        v_edge = cfg.width / 2 + cfg.rail_thickness + cfg.leg_inset
-        for i, u in enumerate(self._leg_positions()):
+        v_edge = conv["width"] / 2 + conv["rail_thickness"] + conv["leg_inset"]
+        for i, u in enumerate(self._leg_positions(conv)):
             for side, v in (("l", v_edge), ("r", -v_edge)):
-                top = self.local_to_world(u, v, cfg.height)
+                top = self.local_to_world(u, v, conv["height"], conv=conv)
                 bottom = np.array([top[0], top[1], 0.0])
                 parts.append(f"""
-    <body name="leg_{i}_{side}" pos="0 0 0">
+    <body name="{conv_name}_leg_{i}_{side}" pos="0 0 0">
         <geom type="cylinder" fromto="{bottom[0]:.4f} {bottom[1]:.4f} {bottom[2]:.4f}
                                         {top[0]:.4f} {top[1]:.4f} {top[2]:.4f}"
-            size="{cfg.leg_radius:.4f}" material="leg_mat"/>
+            size="{conv["leg_radius"]:.4f}" material="leg_mat"/>
     </body>""")
         return "".join(parts)
-    
-    def _rollers(self) -> str:
-        cfg = self.cfg
-        z = self.belt_top_z_local
-        p_start = self.local_to_world(0.0, 0.0, z)
-        p_end = self.local_to_world(cfg.length, 0.0, z)
-        r = cfg.roller_radius
+
+    def _rollers(self, conv: dict, conv_name: str) -> str:
+        """
+        ПРАВКА (turn_deg): у тела ролика раньше вообще не было euler - ось
+        шарнира "axis=0 1 0" всегда совпадала с мировой осью Y. Пока
+        конвейер не был повёрнут (turn_deg=0) это было правильно "случайно"
+        (наклон - вращение вокруг Y, оси не портит). Как только конвейер
+        повёрнут по горизонтали (turn_deg != 0), реальная "ширина" ленты
+        уже не совпадает с мировым Y - ролик крутился бы вокруг неправильной
+        оси. Теперь тело ролика получает euler="0 0 turn_deg", ось шарнира
+        (заданная в ЛОКАЛЬНЫХ координатах тела) поворачивается вместе с ним.
+        """
+        z = self.belt_top_z_local(conv)
+        p_start = self.local_to_world(0.0, 0.0, z, conv=conv)
+        p_end = self.local_to_world(conv["length"], 0.0, z, conv=conv)
+        r = conv["roller_radius"]
+        turn = conv.get("turn_deg", 0.0)
         parts = []
-        for name, p in (("roller_start", p_start), ("roller_end", p_end)):
+        for suffix, p in (("roller_start", p_start), ("roller_end", p_end)):
+            name = f"{conv_name}_{suffix}"
             parts.append(f"""
-    <body name="{name}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}">
+    <body name="{name}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}" euler="0 0 {turn}">
       <joint name="{name}_hinge" type="hinge" axis="0 1 0" damping="0.02"/>
-      <geom type="cylinder" size="{r:.4f} {cfg.width / 2:.4f}" euler="90 0 0"
+      <geom type="cylinder" size="{r:.4f} {conv["width"] / 2:.4f}" euler="90 0 0"
             material="roller_mat" mass="0.5"/>
     </body>""")
         return "".join(parts)
 
-    def _belt(self) -> str:
-        cfg = self.cfg
-        center = self.local_to_world(cfg.length / 2, 0.0, self.belt_top_z_local)
+    def _belt(self, conv: dict, conv_name: str) -> str:
+        center = self.local_to_world(conv["length"] / 2, 0.0, self.belt_top_z_local(conv), conv=conv)
+        turn = conv.get("turn_deg", 0.0)
         return f"""
-    <body name="belt" pos="{center[0]:.4f} {center[1]:.4f} {center[2]:.4f}" euler="0 {cfg.incline_deg} 0">
-      <geom name="belt_geom" type="box"
-            size="{cfg.length / 2:.4f} {cfg.width / 2:.4f} {cfg.belt_thickness / 2:.4f}"
-            friction="{cfg.belt_friction[0]} {cfg.belt_friction[1]} {cfg.belt_friction[2]}"
+    <body name="{conv_name}_belt" pos="{center[0]:.4f} {center[1]:.4f} {center[2]:.4f}" euler="0 {conv["incline_deg"]} {turn}">
+      <geom name="{conv_name}_belt_geom" type="box"
+            size="{conv["length"] / 2:.4f} {conv["width"] / 2:.4f} {conv["belt_thickness"] / 2:.4f}"
+            friction="{self.cfg.belt_friction[0]} {self.cfg.belt_friction[1]} {self.cfg.belt_friction[2]}"
             material="belt_mat"/>
     </body>"""
 
-    def _side_rails(self) -> str:
-        """Бортики по краям ленты на всю длину - не дают объектам упасть вбок."""
-        cfg = self.cfg
-        if not cfg.enable_rails:
+    def _side_rails(self, conv: dict, conv_name: str) -> str:
+        """Бортики по краям ленты на всю длину + невидимая высокая стенка-ограничитель снаружи."""
+        if not conv.get("enable_rails", False):
             return ""
+        turn = conv.get("turn_deg", 0.0)
         parts = []
         for side, sign in (("left", 1.0), ("right", -1.0)):
-            v = sign * (cfg.width / 2 + cfg.rail_thickness / 2)
-            w = self.belt_top_z_local + cfg.rail_height / 2
-            center = self.local_to_world(cfg.length / 2, v, w)
+            v = sign * (conv["width"] / 2 + conv["rail_thickness"] / 2)
+            w = self.belt_top_z_local(conv) + conv["rail_height"] / 2
+            center = self.local_to_world(conv["length"] / 2, v, w, conv=conv)
             parts.append(f"""
-    <body name="rail_{side}" pos="{center[0]:.4f} {center[1]:.4f} {center[2]:.4f}" euler="0 {cfg.incline_deg} 0">
-      <geom type="box" size="{cfg.length / 2:.4f} {cfg.rail_thickness / 2:.4f} {cfg.rail_height / 2:.4f}"
+    <body name="{conv_name}_rail_{side}" pos="{center[0]:.4f} {center[1]:.4f} {center[2]:.4f}" euler="0 {conv["incline_deg"]} {turn}">
+      <geom type="box" size="{conv["length"] / 2:.4f} {conv["rail_thickness"] / 2:.4f} {conv["rail_height"] / 2:.4f}"
             material="rail_mat"/>
     </body>""")
+            if conv["name"] == "main_conv":
+                wall_v = sign * (conv["width"] / 2 + conv["rail_thickness"] / 2)
+                w_wall = self.belt_top_z_local(conv) + conv["rail_height"] / 2 + conv["rail_height"]
+                center_wall = self.local_to_world(conv["length"] / 2, wall_v, w_wall, conv=conv)
+                parts.append(f"""
+        <body name="{conv_name}_rail_{side}_invisible" pos="{center_wall[0]:.4f} {center_wall[1]:.4f} {center_wall[2]:.4f}" euler="0 {conv["incline_deg"]} {turn}">
+            <geom type="box" size="{conv["length"] / 2:.4f} {conv["rail_thickness"] / 2:.4f} {0.40:.4f}"
+                rgba="0 0 0 0" contype="1" conaffinity="1" />
+        </body>""")
         return "".join(parts)
 
-    def _dividers_xml(self) -> str:
-        """
-        Разделители - mocap-тела (обязательно прямые дети worldbody).
-        Их позиция задаётся программно из main.py через data.mocap_pos,
-        поэтому здесь только начальная расстановка с шагом divider_spacing.
-        """
-        cfg = self.cfg
-        z = self.belt_top_z_local + cfg.divider_height / 2
+    def _dividers_xml(self, conv: dict, conv_name: str) -> str:
+        z = self.belt_top_z_local(conv) + conv["divider_height"] / 2
+        turn = conv.get("turn_deg", 0.0)
         parts = []
-        for d in self.dividers:
-            p = self.local_to_world(d.u0, 0.0, z)
+        for d in self.dividers_for(conv_name):
+            p = self.local_to_world(d.u0, 0.0, z, conv=conv)
             parts.append(f"""
-    <body name="{d.name}" mocap="true" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}" euler="0 {cfg.incline_deg} 0">
-      <geom type="box" size="{cfg.divider_thickness / 2:.4f} {cfg.width / 2:.4f} {cfg.divider_height / 2:.4f}"
-            material="divider_mat"/>
+    <body name="{d.name}" mocap="true" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}" euler="0 {conv["incline_deg"]} {turn}">
+      <geom type="box" size="{conv["divider_thickness"] / 2:.4f} {conv["width"] / 2:.4f} {conv["divider_height"] / 2:.4f}"
+            material="belt_mat"/>
     </body>""")
         return "".join(parts)
 
-    def _bins(self) -> str:
-        """Два лотка сортировки по бокам в конце ленты (статичные стенки)."""
-        cfg = self.cfg
-        h = cfg.bin_wall_height
-        end_u = cfg.length + cfg.bin_depth / 2 + 0.1
-        left = self.local_to_world(end_u, cfg.width / 2 + cfg.bin_width / 2 + 0.05, 0.0)
-        right = self.local_to_world(end_u, -(cfg.width / 2 + cfg.bin_width / 2 + 0.05), 0.0)
-        parts = []
-        for name, p, mat in (("bin_a", left, "bin_a_mat"), ("bin_b", right, "bin_b_mat")):
-            parts.append(f"""
-    <body name="{name}" pos="{p[0]:.4f} {p[1]:.4f} {h / 2:.4f}">
-      <geom type="box" size="{cfg.bin_depth / 2:.4f} {cfg.bin_width / 2:.4f} {h / 2:.4f}" material="{mat}"/>
-    </body>""")
-        return "".join(parts)
-
-    def _objects(self) -> str:
-        """Спавнит объекты-примитивы разной формы/цвета у начала ленты."""
-        cfg = self.cfg
-        shapes = ["box", "cylinder", "sphere"]
-        colors = [(0.85, 0.2, 0.2, 1.0), (0.2, 0.5, 0.85, 1.0), (0.25, 0.8, 0.35, 1.0)]
-        z = self.belt_top_z_local + cfg.object_size + 0.01
-        parts = []
-        for i in range(cfg.n_objects):
-            u = cfg.spawn_margin + (i // 3) * (2 * cfg.object_size + 0.06)
-            v = ((i % 3) - 1) * (cfg.width / 2 - cfg.object_size - 0.02)
-            p = self.local_to_world(u, v, z)
-            shape = shapes[i % len(shapes)]
-            rgba = colors[i % len(colors)]
-            s = cfg.object_size
-            rgba_str = f"{rgba[0]} {rgba[1]} {rgba[2]} {rgba[3]}"
-            if shape == "box":
-                geom = f'<geom type="box" size="{s} {s} {s}" rgba="{rgba_str}" mass="0.1"/>'
-            elif shape == "cylinder":
-                geom = f'<geom type="cylinder" size="{s} {s}" rgba="{rgba_str}" mass="0.1"/>'
-            else:
-                geom = f'<geom type="sphere" size="{s}" rgba="{rgba_str}" mass="0.1"/>'
-
-            self._objects_meta.append({"name": f"obj_{i}", "class": shape})
-            parts.append(f"""
-    <body name="obj_{i}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}">
-      <joint type="free" damping="{cfg.object_angular_damping}"/>
-      {geom}
-    </body>""")
-        return "".join(parts)
+    def crate_conveyers(self) -> str:
+        all_conv: List[str] = []
+        for conv, conv_name in zip(self.conveyers_configs, self._conv_names):
+            conv_parts = [
+                self._legs(conv, conv_name),
+                self._rollers(conv, conv_name),
+                self._belt(conv, conv_name),
+                self._side_rails(conv, conv_name),
+                self._dividers_xml(conv, conv_name),
+            ]
+            all_conv.append("\n".join(conv_parts))
+        return "".join(all_conv)
 
     @staticmethod
     def _box_diag_inertia(mass: float, dims_m: Tuple[float, float, float]) -> Tuple[float, float, float]:
-        """Инерция сплошного бокса с габаритами dims_m (Lx, Ly, Lz), как безопасное приближение."""
         lx, ly, lz = dims_m
         ixx = mass * (ly ** 2 + lz ** 2) / 12.0
         iyy = mass * (lx ** 2 + lz ** 2) / 12.0
@@ -424,46 +428,32 @@ class ConveyorBuilder:
         return ixx, iyy, izz
 
     def _stl_bodies(self) -> str:
-        """
-        Спавнит объекты из STL-моделей (mesh-геометрия) следом за примитивами.
-
-        Два источника нестабильности (NaN/Inf в QACC), которых здесь избегаем:
-          1. Перехлёст при спавне - курсор `u_cursor` продвигается по реальной
-             длине КАЖДОГО объекта (dims_mm), а не по фиксированной сетке
-             примитивов, поэтому крупный меш не влезает в соседа/бортик/лоток.
-          2. Плохая инерция от неманифолдного меша - если dims_mm заданы, задаём
-             <inertial> явно (приближение сплошным боксом) вместо того, чтобы
-             доверять автоматическому расчёту MuJoCo по convex hull меша.
-        """
         cfg = self.cfg
         if not self._stl_objects:
             return ""
+        main_conv = cfg.conveyers_configs[0]
 
-        # курсор продолжает сетку после последнего примитива, чтобы не пересечься с ней
         n_primitive_rows = (cfg.n_objects + 2) // 3
-        u_cursor = cfg.spawn_margin + n_primitive_rows * (2 * cfg.object_size + 0.06) + cfg.spawn_gap
+        u_cursor = getattr(self, "_primitive_end_u", cfg.spawn_margin) + cfg.spawn_gap
 
         parts = []
         for spec in self._stl_objects:
             if spec.dims_mm is not None:
                 length_m, width_m, height_m = (d / 1000.0 for d in spec.dims_mm)
             else:
-                # нет реальных габаритов - используем размер примитива как консервативную оценку
                 length_m = width_m = height_m = cfg.object_size * 2
 
             extra_gap = cfg.spawn_gap * (1.3 if spec.is_round_hint else 1.0)
 
             u = u_cursor + length_m / 2
             half = length_m / 2
-            # не даём объекту заспавниться поверх разделителя - сдвигаем за него
-            for d in self.dividers:
-                if abs(d.u0 - u) < half + cfg.divider_thickness + extra_gap:
-                    u = d.u0 + half + cfg.divider_thickness + extra_gap
+            for d in self.dividers_for(self._conv_names[0]):
+                if abs(d.u0 - u) < half + main_conv["divider_thickness"] + extra_gap:
+                    u = d.u0 + half + main_conv["divider_thickness"] + extra_gap
             u_cursor = u + half + extra_gap
 
-            # объект центрируется по ширине ленты - безопасно для любых габаритов до ширины ленты
             v = 0.0
-            z = self.belt_top_z_local + height_m / 2 + 0.01
+            z = self.belt_top_z_local(main_conv) + height_m / 2 + 0.01
 
             p = cfg.object_container
             rgba_str = f"{spec.rgba[0]} {spec.rgba[1]} {spec.rgba[2]} {spec.rgba[3]}"
@@ -476,49 +466,41 @@ class ConveyorBuilder:
             else:
                 inertial = ""
 
-            # видимый geom - полная детализация исходного меша, коллизия выключена (contype/conaffinity=0)
-            visual_geom = (f'<geom type="mesh" mesh="{spec.name}_visual" rgba="{rgba_str}" '
+            visual_rgba = (f"{spec.rgba[0]} {spec.rgba[1]} {spec.rgba[2]} 0.35"
+                           if cfg.debug_show_collision_geoms else rgba_str)
+            visual_geom = (f'<geom type="mesh" mesh="{spec.name}_visual" rgba="{visual_rgba}" '
                             f'contype="0" conaffinity="0"')
             if spec.dims_mm is None:
                 visual_geom += f' mass="{spec.mass}"'
             visual_geom += "/>"
 
-            # коллизионные geom'ы - выпуклые куски декомпозиции, невидимые (alpha=0), но физически активные
             n_parts = len(self._collision_parts.get(spec.name, [spec.path]))
             collision_mass_attr = "" if spec.dims_mm is not None else f' mass="{max(spec.mass / n_parts, 1e-4)}"'
+            collision_rgba = "1 0 0 0.4" if cfg.debug_show_collision_geoms else "0 0 0 0"
             collision_geoms = "\n      ".join(
-                f'<geom type="mesh" mesh="{spec.name}_col{i}" rgba="0 0 0 0"{collision_mass_attr}/>'
+                f'<geom type="mesh" mesh="{spec.name}_col{i}" rgba="{collision_rgba}"{collision_mass_attr}/>'
                 for i in range(n_parts)
             )
 
             parts.append(f"""
-    <body name="{spec.name}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}">
+    <body name="{spec.name}" pos="{p[0]:.4f} {p[1]:.4f} {p[2]:.4f}" euler="{self._random_tilt_euler()}">
       <joint type="free" damping="{cfg.object_angular_damping}"/>
       {inertial}
       {visual_geom}
       {collision_geoms}
     </body>""")
 
-        if u_cursor > cfg.length - cfg.roller_radius:
-            import warnings
-            warnings.warn(
-                f"STL-объекты (общая длина спавн-зоны {u_cursor:.2f} м) не помещаются "
-                f"до конца ленты ({cfg.length} м). Увеличь cfg.length или уменьши "
-                f"количество/размер объектов, иначе они заспавнятся за роликом."
-            )
-
         return "".join(parts)
 
     def _actuators(self) -> str:
-        return """
-  <actuator>
-    <velocity name="roller_start_act" joint="roller_start_hinge" kv="20" ctrlrange="-50 50"/>
-    <velocity name="roller_end_act" joint="roller_end_hinge" kv="20" ctrlrange="-50 50"/>
-  </actuator>"""
+        lines = ["\n  <actuator>"]
+        for conv_name in self._conv_names:
+            lines.append(f"""
+    <velocity name="{conv_name}_roller_start_act" joint="{conv_name}_roller_start_hinge" kv="20" ctrlrange="-50 50"/>
+    <velocity name="{conv_name}_roller_end_act" joint="{conv_name}_roller_end_hinge" kv="20" ctrlrange="-50 50"/>""")
+        lines.append("\n  </actuator>")
+        return "".join(lines)
 
-    # ------------------------------------------------------------------ #
-    # для контроллеров в main.py
-    # ------------------------------------------------------------------ #
     @property
     def objects_meta(self) -> List[dict]:
         return list(self._objects_meta)

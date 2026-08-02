@@ -20,17 +20,17 @@ objects:
     type: mesh
     mesh_path: "blender_/models/bottle.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [91.2, 305.0, 91.3]
     mass_kg: 0.25
     is_round_hint: true
-    color_rgba: [0.6, 0.6, 0.1, 0.1]
+    color_rgba: [0.6, 1, 1, 0.8]
 
   - name: obj_03_plate
     enabled: true
     type: mesh
     mesh_path: "blender_/models/plate.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [209.5, 26.5, 209.4]
     mass_kg: 0.3
     is_round_hint: true 
     color_rgba: [0.1, 1.0, 1.0, 0.5]
@@ -40,7 +40,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/ottoman.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [488.9, 264.0, 488.9]
     mass_kg: 20
     is_round_hint: true
     color_rgba: [0.1, 0.4, 0.2, 1]
@@ -50,7 +50,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/box3.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [301.0, 200.5, 200.0]
     mass_kg: 4
     is_round_hint: false
     color_rgba: [0.1, 1, 1, 1]
@@ -60,7 +60,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/box4.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [401.0, 300.5, 400.0]
     mass_kg: 5
     is_round_hint: false
     color_rgba: [0.1, 1, 1, 1]
@@ -70,7 +70,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/cleanser.stl"
     mesh_scale: 0.001
-    dims_mm: [220, 220, 250]
+    dims_mm: [259.0, 278.2, 179.2]
     mass_kg: 3
     is_round_hint: false
     color_rgba: [0.5, 0.1, 1, 1]
@@ -80,7 +80,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/pen.stl"
     mesh_scale: 0.001
-    dims_mm: [15, 15, 140]
+    dims_mm: [9.0, 13.2, 148.5]
     mass_kg: 0.05
     is_round_hint: true
     color_rgba: [0.0, 0.0, 1.0, 1.0]
@@ -90,7 +90,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/cylinder.stl"
     mesh_scale: 0.001
-    dims_mm: [100, 100, 200]
+    dims_mm: [435.0, 43.0, 50.0]
     mass_kg: 10.0
     is_round_hint: false
     color_rgba: [1.0, 0.0, 0.0, 1.0]
@@ -100,7 +100,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/lunchbox.stl"
     mesh_scale: 0.001
-    dims_mm: [250, 200, 150]
+    dims_mm: [201.0, 62.3, 152.4]
     mass_kg: 0.5
     is_round_hint: false
     color_rgba: [1.0, 0.65, 0.0, 1.0]
@@ -110,7 +110,7 @@ objects:
     type: mesh
     mesh_path: "blender_/models/bag.stl"
     mesh_scale: 0.001
-    dims_mm: [250, 200, 150]
+    dims_mm: [182.8, 174.8, 199.3]
     mass_kg: 3
     is_round_hint: true
     color_rgba: [0.1, 1, 0.3, 1]

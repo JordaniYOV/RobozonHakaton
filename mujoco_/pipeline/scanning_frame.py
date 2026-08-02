@@ -1,23 +1,30 @@
 """
-Сканирующая рамка с камерами и лазерами для сбора датасета YOLO.
+Сканирующая рамка — ТОЛЬКО КАМЕРЫ (без лазеров).
 
-ВАЖНО: <camera> элементы вставляются в <worldbody>, НЕ в <sensor>!
+Камеры расставлены так, чтобы при ЛЮБОМ положении объекта на конвейере
+можно было определить его сечение через OpenCV.
+
+Расположение:
+  - cam_top:    строго сверху (z↓)     → контур сверху (круг/овал/прямоугольник)
+  - cam_front:  спереди (x↑)           → профиль сбоку (высота × ширина)
+  - cam_side:   сбоку (y↑)             → профиль сбоку (высота × глубина)
+  - cam_angled: диагональ 45°           → объёмный вид для проверки перекоса
 
 Интеграция в main.py:
     from pipeline.scanning_frame import ScanningFrameBuilder, ScanningFrame
 
-    frame = ScanningFrameBuilder(position=(0,0,1.0))
+    frame = ScanningFrameBuilder(position=(0, 0, 1.0))
     parts = frame.build_xml()
 
-    # В XML:
-    <worldbody>
-      ...
-      {parts["frame_body"]}      # рамка + сайты
-      {parts["cameras"]}         # <camera> элементы!
-      ...
-    </worldbody>
+    # В XML <worldbody>:
+    {parts["frame_body"]}
+    {parts["cameras"]}
 
-    # НЕ НУЖНО больше <sensor> для камер
+    # В цикле:
+    if frame.is_object_in_frame("box_red"):
+        shots = frame.capture_all()
+        # shots["cam_top"]["rgb"]    → np.uint8(H, W, 3)
+        # shots["cam_front"]["rgb"]  → np.uint8(H, W, 3)
 """
 import numpy as np
 import mujoco
@@ -27,34 +34,25 @@ from dataclasses import dataclass
 
 @dataclass
 class FrameCameraConfig:
+    """Камера внутри сканирующей рамки."""
     name: str
-    pos: Tuple[float, float, float]
-    euler: Tuple[float, float, float]
+    pos: Tuple[float, float, float]       # позиция камеры в мире
+    euler: Tuple[float, float, float]   # roll, pitch, yaw (градусы)
     fovy: float = 60.0
     resolution: Tuple[int, int] = (640, 480)
     active: bool = True
 
 
-@dataclass
-class FrameLaserConfig:
-    name: str
-    origin: Tuple[float, float, float]
-    end: Tuple[float, float, float]
-    color: Tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.9)
-    thickness: float = 3.0
-    active: bool = True
-
-
 class ScanningFrameBuilder:
-    """Генератор XML для сканирующей рамки."""
+    """Генератор XML для рамки с 4 камерами."""
 
     def __init__(
         self,
         position: Tuple[float, float, float] = (0.0, 0.0, 0.0),
-        width: float = 0.7,
-        height: float = 0.8,
-        depth: float = 0.7,
-        tube_size: float = 0.02,
+        width: float = 0.7,      # ширина рамки (м)
+        height: float = 0.8,     # высота рамки (м)
+        depth: float = 0.7,      # глубина рамки (м)
+        tube_size: float = 0.02,   # толщина труб
     ):
         self.position = position
         self.width = width
@@ -62,81 +60,84 @@ class ScanningFrameBuilder:
         self.depth = depth
         self.tube = tube_size
 
+        cx, cy, cz = position
+
+        # === 4 КАМЕРЫ для покрытия любого положения объекта ===
         self.cameras: List[FrameCameraConfig] = [
-            FrameCameraConfig(
-                name="cam_front",
-                pos=(position[0] + 0.5, position[1], position[2] + height * 0.6),
-                euler=(0.0, -15.0, -90.0),
-                fovy=55.0,
-            ),
-            FrameCameraConfig(
-                name="cam_side",
-                pos=(position[0], position[1] + 0.5, position[2] + height * 0.6),
-                euler=(0.0, -15.0, 180.0),
-                fovy=55.0,
-            ),
+            # 1. СВЕРХУ — главная камера для определения круглости
             FrameCameraConfig(
                 name="cam_top",
-                pos=(position[0] + 0.3, position[1], position[2] + height + 0.2),
-                euler=(-75.0, 0.0, -90.0),
+                pos=(cx, cy, cz + height + 0.2),   # чуть выше рамки
+                euler=(0.0, 0.0, 0.0),                  # строго вниз
                 fovy=60.0,
+                resolution=(640, 640),
             ),
-        ]
 
-        h_laser = position[2] + height * 0.45
-        self.lasers: List[FrameLaserConfig] = [
-            FrameLaserConfig(
-                name="laser_horizontal",
-                origin=(position[0] - width/2, position[1], h_laser),
-                end=(position[0] + width/2, position[1], h_laser),
-                color=(1.0, 0.05, 0.05, 0.95),
+            # 2. СПЕРЕДИ — профиль (высота × ширина)
+            FrameCameraConfig(
+                name="cam_front",
+                pos=(cx + 1.05, cy, 0.45),         # спереди, на уровне объекта
+                euler=(90.0, 90.0, 0.0),                 # чуть сверху вниз
+                fovy=45.0,
+                resolution=(640, 640),
             ),
-            FrameLaserConfig(
-                name="laser_vertical",
-                origin=(position[0], position[1] - depth/2, h_laser - 0.2),
-                end=(position[0], position[1] - depth/2, h_laser + 0.2),
-                color=(1.0, 0.05, 0.05, 0.95),
+
+            # 3. СБОКУ — профиль (высота × глубина), ортогонально front
+            FrameCameraConfig(
+                name="cam_side",
+                pos=(cx, cy + 0.75, 0.45),        # сбоку
+                euler=(-90.0, 0.0, 180.0),                # чуть сверху вниз
+                fovy=60.0,
+                resolution=(640, 640),
+            ),
+
+            # 4. ДИАГОНАЛЬ — под 45° для объёмного вида (проверка перекоса)
+            FrameCameraConfig(
+                name="cam_angled",
+                pos=(cx + 0.35, cy - 0.35, 0.55), # диагонально
+                euler=(45.0, 45.0, 35.0),                # на объект под углом
+                fovy=50.0,
+                resolution=(640, 640),
             ),
         ]
 
     def build_xml(self) -> Dict[str, str]:
-        """Возвращает dict с XML-кусками."""
+        """Возвращает XML-куски для вставки в MJCF."""
         return {
-            "frame_body": self._frame_bodies(),   # рамка + сайты (в <worldbody>)
-            "cameras": self._camera_xml(),         # <camera> элементы (в <worldbody>!)
+            "frame_body": self._frame_bodies(),
+            "cameras": self._camera_xml(),
         }
 
     def _frame_bodies(self) -> str:
+        """Рамка из труб."""
         p = self.position
         w, h, d = self.width / 2, self.height, self.depth / 2
         t = self.tube
-        rgba_frame = "0.35 0.35 0.38 1.0"
+        # rgba = "0.35 0.35 0.38 1.0"
+        rgba = "0 0 0 0"
 
         lines = []
         lines.append(f'  <body name="scan_frame" pos="{p[0]} {p[1]} {p[2]}">')
 
+        # 4 стойки
         leg_h = h / 2
-        leg_z = leg_h
         for lx, ly in [(-w, -d), (w, -d), (w, d), (-w, d)]:
-            lines.append(f'    <geom type="cylinder" size="{t} {leg_h}" pos="{lx} {ly} {leg_z}" rgba="{rgba_frame}"/>')
+            lines.append(f'    <geom type="cylinder" size="{t} {leg_h}" pos="{lx} {ly} {leg_h}" rgba="{rgba}"/>')
 
-        beam_len_w = f"{w} {t} {t}"
-        beam_len_d = f"{t} {d} {t}"
+        # Верхние перекладины
         top_z = h
-        lines.append(f'    <geom type="box" size="{beam_len_w}" pos="0 {-d} {top_z}" rgba="{rgba_frame}"/>')
-        lines.append(f'    <geom type="box" size="{beam_len_w}" pos="0 {d} {top_z}" rgba="{rgba_frame}"/>')
-        lines.append(f'    <geom type="box" size="{beam_len_d}" pos="{-w} 0 {top_z}" rgba="{rgba_frame}"/>')
-        lines.append(f'    <geom type="box" size="{beam_len_d}" pos="{w} 0 {top_z}" rgba="{rgba_frame}"/>')
+        lines.append(f'    <geom type="box" size="{w} {t} {t}" pos="0 {-d} {top_z}" rgba="{rgba}"/>')
+        lines.append(f'    <geom type="box" size="{w} {t} {t}" pos="0 {d} {top_z}" rgba="{rgba}"/>')
+        lines.append(f'    <geom type="box" size="{t} {d} {t}" pos="{-w} 0 {top_z}" rgba="{rgba}"/>')
+        lines.append(f'    <geom type="box" size="{t} {d} {t}" pos="{w} 0 {top_z}" rgba="{rgba}"/>')
 
-        for laser in self.lasers:
-            o = laser.origin
-            lines.append(f'    <site name="{laser.name}_start" pos="{o[0]} {o[1]} {o[2]}" size="0.005" rgba="1 0 0 0.5"/>')
+        lines.append(f'    <geom type="box" size="0.01 0.25 0.25" pos="1.6 0.0 0.5" rgba="{rgba}"/>')
 
         lines.append('  </body>')
         return "\n".join(lines)
 
     def _camera_xml(self) -> str:
-        """<camera> элементы для вставки в <worldbody>."""
+        """<camera> элементы для <worldbody>."""
         lines = []
         for cam in self.cameras:
             if not cam.active:
@@ -149,12 +150,9 @@ class ScanningFrameBuilder:
     def add_camera(self, cfg: FrameCameraConfig):
         self.cameras.append(cfg)
 
-    def add_laser(self, cfg: FrameLaserConfig):
-        self.lasers.append(cfg)
-
 
 class ScanningFrame:
-    """Рантайм: рендерит камеры, рисует лазеры."""
+    """Рантайм: рендерит камеры, проверяет зону объекта."""
 
     def __init__(self, model: mujoco.MjModel, data: mujoco.MjData, builder: ScanningFrameBuilder):
         self.model = model
@@ -163,6 +161,7 @@ class ScanningFrame:
         self._renderers: Dict[str, Optional[mujoco.Renderer]] = {}
         self._warned = False
 
+        # Проверяем камеры в модели
         self._cam_ids: Dict[str, int] = {}
         for cam in builder.cameras:
             cid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, cam.name)
@@ -187,12 +186,21 @@ class ScanningFrame:
             self._renderers[name] = None
             return None
 
+    # ------------------------------------------------------------------ #
+    #  Камеры
+    # ------------------------------------------------------------------ #
     def capture(self, cam_name: str, depth: bool = False) -> Optional[Dict]:
+        """
+        Делает снимок с камеры.
+        Возвращает {"rgb": np.uint8(H,W,3)} или None.
+        """
         if cam_name not in self._cam_ids:
             return None
+
         cam_cfg = next((c for c in self.builder.cameras if c.name == cam_name), None)
         if cam_cfg is None:
             return None
+
         renderer = self._get_renderer(cam_name, cam_cfg.resolution)
         if renderer is None:
             return None
@@ -202,13 +210,16 @@ class ScanningFrame:
 
         rgb = renderer.render()
         result = {"rgb": rgb}
+
         if depth:
             renderer.enable_depth_rendering()
             result["depth"] = renderer.render()
             renderer.disable_depth_rendering()
+
         return result
 
     def capture_all(self, depth: bool = False) -> Dict[str, Dict]:
+        """Снимает со всех активных камер."""
         result = {}
         for cam in self.builder.cameras:
             if cam.active:
@@ -217,67 +228,18 @@ class ScanningFrame:
                     result[cam.name] = shot
         return result
 
-    def draw_lasers(self, viewer):
-        scn = getattr(viewer, "scn", None) or getattr(viewer, "user_scn", None)
-        if scn is None:
-            return
-
-        for laser in self.builder.lasers:
-            if not laser.active:
-                continue
-
-            o = np.array(laser.origin, dtype=np.float64)
-            e = np.array(laser.end, dtype=np.float64)
-            direction = e - o
-            length = np.linalg.norm(direction)
-            if length < 1e-8:
-                continue
-            direction = direction / length
-
-            n_steps = max(2, int(length / 0.02))
-            geomgroup = np.ones(6, dtype=np.uint8)
-            prev_hit = None
-
-            for i in range(n_steps):
-                t = i / max(n_steps - 1, 1)
-                p = o + t * (e - o)
-
-                # Новый API mj_ray (MuJoCo 3.x)
-                dist = mujoco.mj_ray(
-                    self.model, self.data,
-                    p,                          # pnt: np.ndarray float64 (3,)
-                    direction,                  # vec: np.ndarray float64 (3,)
-                    geomgroup,                  # geomgroup: np.ndarray uint8 (6,)
-                    True,                       # flg_static: bool
-                    -1,                         # bodyexclude: int
-                    None,                       # geomid: None
-                    None,                       # normal: None
-                )
-
-                if dist >= 0:
-                    hit = p + direction * dist
-                    if prev_hit is not None:
-                        self._draw_line(scn, prev_hit, hit, laser.color, laser.thickness)
-                    prev_hit = hit.copy()
-                else:
-                    prev_hit = None
-
-    def _draw_line(self, scn, p1, p2, color, thickness):
-        if scn.ngeom >= scn.maxgeom:
-            return
-        g = scn.geoms[scn.ngeom]
-        c = np.array(color, dtype=np.float32)
-        mujoco.mjv_initGeom(g, mujoco.mjtGeom.mjGEOM_LINE,
-                            np.zeros(3), np.zeros(3), np.zeros(9), c)
-        from_pt = np.array([p1[0], p1[1], p1[2]], dtype=np.float64)
-        to_pt = np.array([p2[0], p2[1], p2[2]], dtype=np.float64)
-        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_LINE, thickness, from_pt, to_pt)
-        scn.ngeom += 1
-
-    def is_object_in_frame(self, body_name: str, tol: float = 0.25) -> bool:
+    # ------------------------------------------------------------------ #
+    #  Утилиты
+    # ------------------------------------------------------------------ #
+    def is_object_in_frame(self, body_name: str, tol: float = 0.30) -> bool:
+        """
+        Проверяет, находится ли центр тела в зоне рамки.
+        tol=0.30 м (по умолчанию) — зона чуть больше рамки.
+        """
         bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
         if bid < 0:
             return False
+
         obj_pos = self.data.xpos[bid]
         frame_center = np.array([
             self.builder.position[0],
@@ -285,3 +247,53 @@ class ScanningFrame:
             self.builder.position[2] + self.builder.height * 0.45,
         ])
         return float(np.linalg.norm(obj_pos - frame_center)) < tol
+
+    def get_object_bbox_3d(self, body_name: str) -> Optional[Tuple[float, float, float]]:
+        """
+        Возвращает примерные габариты объекта (dx, dy, dz) в метрах.
+        Берёт из первого geom тела.
+        """
+        bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+        if bid < 0:
+            return None
+
+        g_start = self.model.body_geomadr[bid]
+        g_num = self.model.body_geomnum[bid]
+        if g_num == 0:
+            return None
+
+        # Берём максимальный размер среди всех geom тела
+        max_size = 0.0
+        for i in range(g_num):
+            size = self.model.geom_size[g_start + i]
+            max_size = max(max_size, float(np.max(size)))
+
+        # Для box: size = half-size, для sphere: size = radius
+        gtype = self.model.geom_type[g_start]
+        if gtype == mujoco.mjtGeom.mjGEOM_SPHERE:
+            return (max_size * 2, max_size * 2, max_size * 2)
+        elif gtype == mujoco.mjtGeom.mjGEOM_CAPSULE:
+            return (max_size * 2, max_size * 2, max_size * 4)
+        else:
+            return (max_size * 2, max_size * 2, max_size * 2)
+
+    def get_camera_intrinsics(self, cam_name: str):
+        """
+        Возвращает фокусное расстояние (fx, fy) и центр (cx, cy) для OpenCV.
+        """
+        cam_cfg = next((c for c in self.builder.cameras if c.name == cam_name), None)
+        if cam_cfg is None:
+            return None
+
+        w, h = cam_cfg.resolution
+        fovy = cam_cfg.fovy
+        fy = h / (2.0 * np.tan(np.radians(fovy) / 2.0))
+        fx = fy  # квадратные пиксели
+        cx, cy = w / 2.0, h / 2.0
+
+        return {
+            "fx": fx, "fy": fy,
+            "cx": cx, "cy": cy,
+            "width": w, "height": h,
+            "fovy": fovy,
+        }
